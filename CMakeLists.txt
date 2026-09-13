@@ -456,7 +456,38 @@ ELSEIF(APPLE)
         INSTALL(RUNTIME_DEPENDENCY_SET runtime
                 DESTINATION scantailor-deviant.app/Contents/Frameworks
                 PRE_EXCLUDE_REGEXES "^/System" "^/Library" "^/usr/lib"
-                POST_EXCLUDE_REGEXES ""
+                # Libs snapshot by bundle_mupdf.cmake (POST_BUILD) are already
+                # copied into the bundle; exclude them from the dependency set
+                # so CMake does not try to install them again from a second
+                # (Homebrew) source, which would conflict. Any library mupdf
+                # links is shipped by the POST_BUILD script.
+                POST_EXCLUDE_REGEXES
+                        "libmupdf\\.dylib$"
+                        "libgumbo"
+                        "libharfbuzz"
+                        "libleptonica"
+                        "libtesseract"
+                        "libarchive"
+                        "libbrotli"
+                        "libfreetype"
+                        "libjbig2dec"
+                        "libopenjp2"
+                        "libjpeg"
+                        "libcrypto"
+                        "libb2"
+                        "liblz4"
+                        "libzstd"
+                        "liblzma"
+                        "libpng"
+                        "libtiff"
+                        "libwebp"
+                        "libsharpyuv"
+                        "libgif"
+                        "libglib"
+                        "libgthread"
+                        "libintl"
+                        "libpcre2"
+                        "libgraphite2"
         )
 
         install(DIRECTORY "${CMAKE_SOURCE_DIR}/src/stylesheets"
