@@ -425,10 +425,16 @@ ProjectPages::updateMetadataFrom(std::vector<ImageFileInfo> const& files)
     typedef std::map<ImageId, ImageMetadata> MetadataMap;
     MetadataMap metadata_map;
 
+    // The page numbering must be consistent with the ProjectPages constructor:
+    // multi-page files use 1-based page numbers while single-page files use 0,
+    // otherwise the metadata of the last page of a multi-page file would never
+    // be found (its ImageId would point one past the last map key).
     for (ImageFileInfo const& file : files) {
         QString const file_path(file.fileInfo().absoluteFilePath());
-        int page = 0;
-        for (ImageMetadata const& metadata : file.imageInfo()) {
+        std::vector<ImageMetadata> const& images = file.imageInfo();
+        int const multi_page_base = images.size() > 1 ? 1 : 0;
+        int page = multi_page_base;
+        for (ImageMetadata const& metadata : images) {
             metadata_map[ImageId(file_path, page)] = metadata;
             ++page;
         }
