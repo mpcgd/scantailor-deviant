@@ -32,10 +32,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Pin CMake below 3.30: with CMake >= 3.30 the project's
+      # On Unix pin CMake below 3.30: with CMake >= 3.30 the project's
       # IF(POLICY CMP0167) branch forces Boost CONFIG mode. 3.27 uses the
-      # module-mode FindBoost, which works with all supported Boost packages.
-      - name: Install CMake
+      # module-mode FindBoost, which works with the distro/Homebrew Boost.
+      # Windows uses the MSYS2 CMake package (4.x), whose Boost ships a
+      # BoostConfig.cmake that the CONFIG branch consumes.
+      - name: Install CMake (Unix)
+        if: runner.os != 'Windows'
         run: |
           python -m pip install "cmake==3.27.9"
           cmake --version
@@ -88,6 +91,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libpng
             mingw-w64-ucrt-x86_64-zlib
             mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
 
       - name: Configure (Ubuntu)
