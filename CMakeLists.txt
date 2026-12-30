@@ -105,10 +105,13 @@ SET(CMAKE_AUTOUIC ON)
 
 SET(Qt_MIN_VERSION 5.7.0)
 IF(APPLE)
-   # Find Homebrew Qt5 installations
-   FILE(GLOB QT5_CELLAR_PATHS "/opt/homebrew/Cellar/qt@5/*/lib/cmake")
-   FOREACH(QT5_PATH ${QT5_CELLAR_PATHS})
-      LIST(APPEND CMAKE_PREFIX_PATH ${QT5_PATH})
+   # Use stable Homebrew opt prefixes for both Apple Silicon and Intel.
+   # Unlike globbing Cellar version directories, opt points at the currently
+   # linked formula version and does not depend on directory ordering.
+   FOREACH(HOMEBREW_PREFIX "/opt/homebrew" "/usr/local")
+      IF(EXISTS "${HOMEBREW_PREFIX}/opt/qt@5/lib/cmake")
+         LIST(APPEND CMAKE_PREFIX_PATH "${HOMEBREW_PREFIX}/opt/qt@5/lib/cmake")
+      ENDIF()
    ENDFOREACH()
    LIST(APPEND CMAKE_PREFIX_PATH "/Users/robert/build/Qt/5.8/clang_64/")
 ENDIF(APPLE)
@@ -155,13 +158,17 @@ IF(WIN32)
         ADD_DEFINITIONS(-DUSE_LIBTIFF_DLL)
 ENDIF()
 
-# Find Homebrew Eigen installations
-FILE(GLOB EIGEN_CELLAR_PATHS "/opt/homebrew/Cellar/eigen/*/share/eigen3/cmake")
-FOREACH(EIGEN_PATH ${EIGEN_CELLAR_PATHS})
-   LIST(APPEND CMAKE_PREFIX_PATH ${EIGEN_PATH})
-ENDFOREACH()
-FIND_PACKAGE(Eigen3 REQUIRED)
-INCLUDE_DIRECTORIES(SYSTEM "/opt/homebrew/include/eigen3" ${EIGEN3_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIRS})
+IF(APPLE)
+   FOREACH(HOMEBREW_PREFIX "/opt/homebrew" "/usr/local")
+      IF(EXISTS "${HOMEBREW_PREFIX}/opt/eigen/share/eigen3/cmake")
+         LIST(APPEND CMAKE_PREFIX_PATH "${HOMEBREW_PREFIX}/opt/eigen/share/eigen3/cmake")
+      ENDIF()
+   ENDFOREACH()
+ENDIF(APPLE)
+FIND_PACKAGE(Eigen3 REQUIRED CONFIG)
+IF(NOT TARGET Eigen3::Eigen)
+   MESSAGE(FATAL_ERROR "Eigen3 package does not provide the Eigen3::Eigen target")
+ENDIF()
 ADD_COMPILE_OPTIONS(-DEIGEN_MPL2_ONLY)
 ADD_DEFINITIONS(-DEIGEN_DONT_ALIGN_STATICALLY)
 
