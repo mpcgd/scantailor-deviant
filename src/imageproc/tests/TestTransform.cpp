@@ -263,6 +263,190 @@ BOOST_AUTO_TEST_CASE(test_downscaling_preserves_area_mapping)
     BOOST_CHECK(total > 0 && total < 510);
 }
 
+BOOST_AUTO_TEST_CASE(test_anisotropic_scaling_uses_area_mapping)
+{
+    // Magnifying one axis while reducing the other must not use the
+    // point-sampling interpolation path, because it would drop area
+    // averaging on the downscaled axis.
+    int const src_data[] = {
+        0,   50,  100, 150,
+        200, 250, 10,  60,
+        110, 160, 210, 255,
+        20,  70,  120, 170
+    };
+    QImage const src = utils::makeGrayImage(src_data, 4, 4);
+
+    QTransform const xform = QTransform().scale(2.0, 0.5);
+    QRect const dst_rect(0, 0, 8, 2);
+    OutsidePixels const outside_pixels(OutsidePixels::assumeColor(Qt::white));
+
+    GrayImage const dst_bicubic(
+        transformToGray(
+            src, xform, dst_rect, outside_pixels,
+            QSizeF(0.9, 0.9), UPSCALING_BICUBIC_CATMULL_ROM
+        )
+    );
+    GrayImage const dst_box(
+        transformToGray(
+            src, xform, dst_rect, outside_pixels,
+            QSizeF(0.9, 0.9), UPSCALING_BOX
+        )
+    );
+
+    BOOST_REQUIRE_EQUAL(dst_bicubic.width(), dst_box.width());
+    BOOST_REQUIRE_EQUAL(dst_bicubic.height(), dst_box.height());
+    for (int y = 0; y < dst_bicubic.height(); ++y) {
+        for (int x = 0; x < dst_bicubic.width(); ++x) {
+            BOOST_CHECK_EQUAL(
+                (int)dst_bicubic.data()[y * dst_bicubic.stride() + x],
+                (int)dst_box.data()[y * dst_box.stride() + x]
+            );
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(test_rotated_uniform_upscaling_uses_interpolation)
+{
+    // Rotation combined with uniform magnification is still upscaling on
+    // both axes and should take the interpolation path.
+    int const src_data[] = {
+        0,   40,  80,
+        120, 160, 200,
+        240, 20,  60
+    };
+    QImage const src = utils::makeGrayImage(src_data, 3, 3);
+
+    QTransform xform;
+    xform.rotate(45.0);
+    xform.scale(1.3, 1.3);
+    QRect const dst_rect = xform.mapRect(QRectF(src.rect())).toAlignedRect();
+    OutsidePixels const outside_pixels(OutsidePixels::assumeColor(Qt::white));
+
+    GrayImage const dst_bicubic(
+        transformToGray(
+            src, xform, dst_rect, outside_pixels,
+            QSizeF(0.9, 0.9), UPSCALING_BICUBIC_CATMULL_ROM
+        )
+    );
+    GrayImage const dst_box(
+        transformToGray(
+            src, xform, dst_rect, outside_pixels,
+            QSizeF(0.9, 0.9), UPSCALING_BOX
+        )
+    );
+
+    BOOST_REQUIRE_EQUAL(dst_bicubic.width(), dst_box.width());
+    BOOST_REQUIRE_EQUAL(dst_bicubic.height(), dst_box.height());
+    bool differs = false;
+    for (int y = 0; y < dst_bicubic.height() && !differs; ++y) {
+        for (int x = 0; x < dst_bicubic.width(); ++x) {
+            if (dst_bicubic.data()[y * dst_bicubic.stride() + x] !=
+                dst_box.data()[y * dst_box.stride() + x]) {
+                differs = true;
+                break;
+            }
+        }
+    }
+    BOOST_CHECK_MESSAGE(differs, "Rotated uniform upscaling did not take the interpolation path.");
+}
+
+BOOST_AUTO_TEST_CASE(test_non_default_min_mapping_area_uses_area_mapping)
+{
+    int const src_data[] = {0, 255};
+    QImage const src = utils::makeGrayImage(src_data, 2, 1);
+
+    QTransform const xform = QTransform().scale(2.0, 1.0);
+    QRect const dst_rect(0, 0, 4, 1);
+    QSizeF const min_area(2.0, 2.0);
+    OutsidePixels const outside_pixels(OutsidePixels::assumeColor(Qt::white));
+
+    GrayImage const dst_bicubic(
+        transformToGray(
+            src, xform, dst_rect, outside_pixels,
+            min_area, UPSCALING_BICUBIC_CATMULL_ROM
+        )
+    );
+    GrayImage const dst_box(
+        transformToGray(
+            src, xform, dst_rect, outside_pixels,
+            min_area, UPSCALING_BOX
+        )
+    );
+
+    BOOST_REQUIRE_EQUAL(dst_bicubic.width(), dst_box.width());
+    BOOST_REQUIRE_EQUAL(dst_bicubic.height(), dst_box.height());
+    for (int x = 0; x < dst_bicubic.width(); ++x) {
+        BOOST_CHECK_EQUAL((int)dst_bicubic.data()[x], (int)dst_box.data()[x]);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(test_weak_outside_pixels_uses_area_mapping)
+{
+    int const src_data[] = {
+        0, 0,
+        0, 0
+    };
+    QImage const src = utils::makeGrayImage(src_data, 2, 2);
+
+    QTransform const xform = QTransform().scale(4.0, 4.0);
+    QRect const dst_rect(-2, -2, 12, 12);
+    OutsidePixels const outside_pixels(OutsidePixels::assumeWeakColor(Qt::white));
+
+    GrayImage const dst_bicubic(
+        transformToGray(
+            src, xform, dst_rect, outside_pixels,
+            QSizeF(0.9, 0.9), UPSCALING_BICUBIC_CATMULL_ROM
+        )
+    );
+    GrayImage const dst_box(
+        transformToGray(
+            src, xform, dst_rect, outside_pixels,
+            QSizeF(0.9, 0.9), UPSCALING_BOX
+        )
+    );
+
+    BOOST_REQUIRE_EQUAL(dst_bicubic.width(), dst_box.width());
+    BOOST_REQUIRE_EQUAL(dst_bicubic.height(), dst_box.height());
+    for (int y = 0; y < dst_bicubic.height(); ++y) {
+        for (int x = 0; x < dst_bicubic.width(); ++x) {
+            BOOST_CHECK_EQUAL(
+                (int)dst_bicubic.data()[y * dst_bicubic.stride() + x],
+                (int)dst_box.data()[y * dst_box.stride() + x]
+            );
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(test_upscaling_boundary_pixels)
+{
+    int const src_data[] = {
+        0, 0,
+        0, 0
+    };
+    QImage const src = utils::makeGrayImage(src_data, 2, 2);
+
+    QTransform const xform = QTransform().scale(4.0, 4.0);
+    QRect const dst_rect(-8, -8, 24, 24);
+    OutsidePixels const outside_pixels(OutsidePixels::assumeColor(Qt::white));
+
+    GrayImage const dst(
+        transformToGray(
+            src, xform, dst_rect, outside_pixels,
+            QSizeF(0.9, 0.9), UPSCALING_BICUBIC_CATMULL_ROM
+        )
+    );
+
+    BOOST_REQUIRE_EQUAL(dst.width(), 24);
+    BOOST_REQUIRE_EQUAL(dst.height(), 24);
+
+    // Fully outside pixels take the outside color; interior pixels stay black.
+    BOOST_CHECK_EQUAL((int)dst.data()[0], 255);
+    BOOST_CHECK_EQUAL((int)dst.data()[12 * dst.stride() + 12], 0);
+    // A pixel straddling the source boundary blends inside and outside pixels.
+    int const boundary = (int)dst.data()[8 * dst.stride() + 8];
+    BOOST_CHECK(boundary > 0 && boundary < 255);
+}
+
 BOOST_AUTO_TEST_SUITE_END();
 
 } // namespace tests
