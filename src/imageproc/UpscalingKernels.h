@@ -28,6 +28,8 @@ class QRect;
 namespace imageproc
 {
 
+class OutsidePixels;
+
 namespace upscaling
 {
 
@@ -38,6 +40,11 @@ enum class Kernel
 };
 
 bool isUpscalingTransform(QTransform const& inv_xform);
+
+bool canUseUpscalingPath(
+    QTransform const& inv_xform,
+    OutsidePixels const& outside_pixels,
+    QSizeF const& min_mapping_area);
 
 void bicubicGray(
     uint8_t const* src_data, int src_stride, QSize src_size,

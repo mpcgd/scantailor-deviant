@@ -18,8 +18,6 @@
 
 #include "UpscalingKernels.h"
 #include "Transform.h"
-#include <QPointF>
-#include <QPolygonF>
 #include <QtGlobal>
 #include <algorithm>
 #include <cmath>
@@ -33,20 +31,6 @@ namespace upscaling
 
 namespace
 {
-
-struct XLess {
-    bool operator()(QPointF const& lhs, QPointF const& rhs) const
-    {
-        return lhs.x() < rhs.x();
-    }
-};
-
-struct YLess {
-    bool operator()(QPointF const& lhs, QPointF const& rhs) const
-    {
-        return lhs.y() < rhs.y();
-    }
-};
 
 struct CatmullRomWeights {
     inline void operator()(float u, float& w_m1, float& w_0, float& w_1, float& w_2) const
@@ -690,19 +674,50 @@ static void bilinearARGB32Impl(
 
 bool isUpscalingTransform(QTransform const& inv_xform)
 {
-    QPolygonF dst_poly;
-    dst_poly.push_back(QPointF(0.5, 0.0));
-    dst_poly.push_back(QPointF(1.0, 0.5));
-    dst_poly.push_back(QPointF(0.5, 1.0));
-    dst_poly.push_back(QPointF(0.0, 0.5));
+    // A destination pixel maps to a source-parallelogram described by the
+    // linear part of inv_xform.  Its largest singular value is the maximum
+    // source extent per destination pixel.  Only if that is below 1 on every
+    // axis is the transform magnifying in both directions (including when
+    // rotation is combined with uniform scaling).  Mixed scaling (one axis
+    // magnified, one reduced) must fall back to area mapping.
+    double const a = inv_xform.m11();
+    double const b = inv_xform.m12();
+    double const c = inv_xform.m21();
+    double const d = inv_xform.m22();
 
-    QPolygonF src_poly(inv_xform.map(dst_poly));
-    std::sort(src_poly.begin(), src_poly.end(), XLess());
-    double const width = src_poly.back().x() - src_poly.front().x();
-    std::sort(src_poly.begin(), src_poly.end(), YLess());
-    double const height = src_poly.back().y() - src_poly.front().y();
+    double const p = a * a + b * b;
+    double const q = c * c + d * d;
+    double const r = a * c + b * d;
+    double const half_trace = 0.5 * (p + q);
+    double const disc = 0.25 * (p - q) * (p - q) + r * r;
+    double const root = std::sqrt(std::max(0.0, disc));
+    double const max_singular_sq = half_trace + root;
+    double const min_singular_sq = half_trace - root;
 
-    return (width < 0.999 || height < 0.999);
+    // At least one axis must be magnified, and neither axis may be reduced.
+    // An identity axis (e.g. horizontal-only 2x upscaling) is fine.
+    return max_singular_sq <= 1.0 + 1e-9 && min_singular_sq < 0.999 * 0.999;
+}
+
+bool canUseUpscalingPath(
+    QTransform const& inv_xform,
+    OutsidePixels const& outside_pixels,
+    QSizeF const& min_mapping_area)
+{
+    // The interpolation kernels do not implement the generic area-mapping
+    // semantics for weak outside pixels or a caller-supplied minimum mapping
+    // area, so fall back when those are requested.
+    if (outside_pixels.flags() & OutsidePixels::WEAK) {
+        return false;
+    }
+
+    double const eps = 1e-9;
+    if (std::abs(min_mapping_area.width() - 0.9) > eps ||
+        std::abs(min_mapping_area.height() - 0.9) > eps) {
+        return false;
+    }
+
+    return isUpscalingTransform(inv_xform);
 }
 
 void bicubicGray(

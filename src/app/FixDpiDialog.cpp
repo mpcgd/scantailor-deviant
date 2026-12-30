@@ -28,6 +28,7 @@
 #include <QSize>
 #include <QString>
 #include <QColor>
+#include <QSet>
 #include <Qt>
 #include <QDebug>
 #include <vector>
@@ -624,34 +625,46 @@ FixDpiDialog::TreeModel::applyDpiToSelection(
     }
 
     // The selection may contain multiple items (e.g. several pages selected
-    // with Ctrl/Cmd+click or a drag selection).  Items belonging to the same
-    // parent (the size group in "All Pages" tab, or the image group in the
-    // "Need Fixing" tab) are processed by iterating the selection instead of
-    // just looking at the first item.  Iterate every selected index.
+    // with Ctrl/Cmd+click or a drag selection).  A contiguous selection is
+    // represented as one QItemSelectionRange, so process every row from top()
+    // to bottom(), not just the first one.  Track processed indexes in case
+    // ranges overlap.
+    QSet<QModelIndex> processed;
     QItemSelection::const_iterator it(selection.begin());
     QItemSelection::const_iterator const selection_end(selection.end());
     for (; it != selection_end; ++it) {
-        QModelIndex const parent((*it).parent());
-        int const row = (*it).top();
-        void const* const ptr = parent.internalPointer();
-        QModelIndex const idx(index(row, 0, parent));
+        QItemSelectionRange const& range = *it;
+        if (!range.isValid()) {
+            continue;
+        }
 
-        if (!parent.isValid()) {
-            // Apply to all pages.
-            applyDpiToAllGroups(scope, dpi);
-            emitAllPagesChanged(idx);
-        } else if (ptr == &m_allPagesNodeId) {
-            // Apply to a size group.
-            SizeGroup& group = m_sizes[row];
-            applyDpiToGroup(scope, dpi, group, m_dpiCounts);
-            emitSizeGroupChanged(index(row, 0, parent));
-        } else if (ptr == &m_sizeGroupNodeId) {
-            // Images within a size group.
-            SizeGroup& group = m_sizes[parent.row()];
-            SizeGroup::Item const& item = group.items()[row];
-            ImageMetadata const metadata(group.size(), dpi);
-            applyDpiToItem(scope, metadata, item, m_dpiCounts, group.dpiCounts());
-            emitItemChanged(idx);
+        QModelIndex const parent(range.parent());
+        void const* const ptr = parent.internalPointer();
+
+        for (int row = range.top(); row <= range.bottom(); ++row) {
+            QModelIndex const idx(index(row, 0, parent));
+            if (processed.contains(idx)) {
+                continue;
+            }
+            processed.insert(idx);
+
+            if (!parent.isValid()) {
+                // Apply to all pages.
+                applyDpiToAllGroups(scope, dpi);
+                emitAllPagesChanged(idx);
+            } else if (ptr == &m_allPagesNodeId) {
+                // Apply to a size group.
+                SizeGroup& group = m_sizes[row];
+                applyDpiToGroup(scope, dpi, group, m_dpiCounts);
+                emitSizeGroupChanged(idx);
+            } else if (ptr == &m_sizeGroupNodeId) {
+                // Images within a size group.
+                SizeGroup& group = m_sizes[parent.row()];
+                SizeGroup::Item const& item = group.items()[row];
+                ImageMetadata const metadata(group.size(), dpi);
+                applyDpiToItem(scope, metadata, item, m_dpiCounts, group.dpiCounts());
+                emitItemChanged(idx);
+            }
         }
     }
 }
@@ -841,7 +854,10 @@ void
 FixDpiDialog::TreeModel::emitSizeGroupChanged(QModelIndex const& idx)
 {
     // Every item in this size group.
-    emit dataChanged(index(0, 0, idx), index(rowCount(idx) - 1, 0, idx));
+    int const count = rowCount(idx);
+    if (count > 0) {
+        emit dataChanged(index(0, 0, idx), index(count - 1, 0, idx));
+    }
 
     // The size group itself.
     emit dataChanged(idx, idx);

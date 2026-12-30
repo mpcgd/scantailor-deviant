@@ -427,7 +427,7 @@ QImage transform(
     inv_xform.translate(dst_rect.x(), dst_rect.y());
     inv_xform *= xform.inverted();
 
-    bool const upscaling = (upscaling_method != UPSCALING_BOX) && upscaling::isUpscalingTransform(inv_xform);
+    bool const upscaling = (upscaling_method != UPSCALING_BOX) && upscaling::canUseUpscalingPath(inv_xform, outside_pixels, min_mapping_area);
 
     if (src.format() == QImage::Format_Indexed8 && src.allGray()) {
         GrayImage gray_src(src);
@@ -563,7 +563,7 @@ GrayImage transformToGray(
     inv_xform.translate(dst_rect.x(), dst_rect.y());
     inv_xform *= xform.inverted();
 
-    bool const upscaling = (upscaling_method != UPSCALING_BOX) && upscaling::isUpscalingTransform(inv_xform);
+    bool const upscaling = (upscaling_method != UPSCALING_BOX) && upscaling::canUseUpscalingPath(inv_xform, outside_pixels, min_mapping_area);
 
     GrayImage const gray_src(src);
     GrayImage dst(dst_rect.size());

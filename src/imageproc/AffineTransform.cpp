@@ -380,7 +380,7 @@ QImage affineTransform(
     inv_xform.translate(dst_rect.x(), dst_rect.y());
     inv_xform *= xform.inverted();
 
-    bool const upscaling = (upscaling_method != UPSCALING_BOX) && upscaling::isUpscalingTransform(inv_xform);
+    bool const upscaling = (upscaling_method != UPSCALING_BOX) && upscaling::canUseUpscalingPath(inv_xform, outside_pixels, min_mapping_area);
 
     auto is_opaque_gray = [](QRgb rgba)
     {
@@ -548,7 +548,7 @@ GrayImage affineTransformToGray(
     inv_xform.translate(dst_rect.x(), dst_rect.y());
     inv_xform *= xform.inverted();
 
-    bool const upscaling = (upscaling_method != UPSCALING_BOX) && upscaling::isUpscalingTransform(inv_xform);
+    bool const upscaling = (upscaling_method != UPSCALING_BOX) && upscaling::canUseUpscalingPath(inv_xform, outside_pixels, min_mapping_area);
 
     GrayImage const gray_src(src);
     GrayImage dst(dst_rect.size());

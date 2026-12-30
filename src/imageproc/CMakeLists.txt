@@ -65,7 +65,7 @@ SET(
 SOURCE_GROUP(Sources FILES ${sources})
 
 ADD_LIBRARY(imageproc STATIC ${sources})
-TARGET_LINK_LIBRARIES(imageproc Qt5::Core Qt5::Gui)
+TARGET_LINK_LIBRARIES(imageproc Qt5::Core Qt5::Gui Eigen3::Eigen)
 IF(ENABLE_TESTS)
         ADD_SUBDIRECTORY(tests)
 ENDIF()
