@@ -71,6 +71,20 @@ INCLUDE(TestCXXAcceptsFlag)
 IF(UNIX AND NOT APPLE)
 INCLUDE(cmake/FindCanberra.cmake)
 ENDIF(UNIX AND NOT APPLE)
+
+# Find versioned runtime DLLs (e.g. MSYS2's libpng16-16.dll) when the
+# unversioned names searched by FIND_FILE are not present.
+MACRO(FIND_WINDOWS_RUNTIME_DLL _var _pattern)
+        FOREACH(_prefix IN LISTS CMAKE_PREFIX_PATH)
+                FILE(GLOB _dlls LIST_DIRECTORIES false
+                        "${_prefix}/bin/${_pattern}"
+                        "${_prefix}/lib/${_pattern}")
+                IF(_dlls)
+                        LIST(GET _dlls 0 ${_var})
+                        BREAK()
+                ENDIF()
+        ENDFOREACH()
+ENDMACRO()
 INCLUDE(cmake/FindEXIV2.cmake)
 INCLUDE(cmake/FindMuPDF.cmake)
 INCLUDE(cmake/SetDefaultBuildType.cmake)
@@ -392,6 +406,9 @@ IF(WIN32)
                 PATH_SUFFIXES bin lib
                 NO_DEFAULT_PATH)
         IF(NOT LIBPNG_DLL)
+                FIND_WINDOWS_RUNTIME_DLL(LIBPNG_DLL "libpng*.dll")
+        ENDIF()
+        IF(NOT LIBPNG_DLL)
                 MESSAGE(SEND_ERROR "Could not find LIBPNG dll. You may specify it manually.")
         ENDIF()
         install(FILES "${LIBPNG_DLL}"  DESTINATION .)
@@ -403,16 +420,22 @@ IF(WIN32)
                 PATH_SUFFIXES bin lib
                 NO_DEFAULT_PATH)
         IF(NOT LIBJPEG_DLL)
+                FIND_WINDOWS_RUNTIME_DLL(LIBJPEG_DLL "libjpeg*.dll")
+        ENDIF()
+        IF(NOT LIBJPEG_DLL)
                 MESSAGE(SEND_ERROR "Could not find LIBJPEG dll. You may specify it manually.")
         ENDIF()
         install(FILES "${LIBJPEG_DLL}"  DESTINATION .)
 
-        # Install libtigg
+        # Install libtiff
         FIND_FILE(LIBTIFF_DLL
                 NAMES libtiff.dll tiff.dll
                 PATHS ${CMAKE_PREFIX_PATH}
                 PATH_SUFFIXES bin lib
                 NO_DEFAULT_PATH)
+        IF(NOT LIBTIFF_DLL)
+                FIND_WINDOWS_RUNTIME_DLL(LIBTIFF_DLL "libtiff-*.dll")
+        ENDIF()
         IF(NOT LIBTIFF_DLL)
                 MESSAGE(SEND_ERROR "Could not find LIBTIFF dll. You may specify it manually.")
         ENDIF()
@@ -437,6 +460,9 @@ IF(WIN32)
                         PATH_SUFFIXES bin lib
                         NO_DEFAULT_PATH)
                 IF(NOT OPENJPEG_DLL)
+                        FIND_WINDOWS_RUNTIME_DLL(OPENJPEG_DLL "libopenjp2*.dll")
+                ENDIF()
+                IF(NOT OPENJPEG_DLL)
                         MESSAGE(SEND_ERROR "Could not find OPENJPEG dll. You may specify it manually.")
                 ENDIF()
                 install(FILES "${OPENJPEG_DLL}"  DESTINATION .)
@@ -449,6 +475,9 @@ IF(WIN32)
                         PATHS ${CMAKE_PREFIX_PATH}
                         PATH_SUFFIXES bin lib
                         NO_DEFAULT_PATH)
+                IF(NOT EXIV2_DLL)
+                        FIND_WINDOWS_RUNTIME_DLL(EXIV2_DLL "libexiv2*.dll")
+                ENDIF()
                 IF(NOT EXIV2_DLL)
                         MESSAGE(SEND_ERROR "Could not find EXIV2 dll. You may specify it manually.")
                 ENDIF()

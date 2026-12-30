@@ -78,6 +78,7 @@ jobs:
           update: true
           install: >-
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libgomp
             mingw-w64-ucrt-x86_64-qt5-base
             mingw-w64-ucrt-x86_64-qt5-svg
             mingw-w64-ucrt-x86_64-qt5-tools
@@ -123,10 +124,7 @@ jobs:
           PREFIX="$(cygpath -m "$MINGW_PREFIX")"
           cmake -G Ninja -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$PREFIX" \
-            -DEXIV2_DIR="$PREFIX" \
-            -DBOOST_ROOT="$PREFIX" \
-            -DBOOST_INCLUDEDIR="$PREFIX/include" \
-            -DBOOST_LIBRARYDIR="$PREFIX/lib"
+            -DEXIV2_DIR="$PREFIX"
 
       # Build only the test executables and their library dependencies.
       # This compiles the core libraries and runs the Boost test suites
