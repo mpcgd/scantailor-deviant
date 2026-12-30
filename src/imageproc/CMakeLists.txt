@@ -28,6 +28,7 @@ SET(
         OrthogonalRotation.cpp OrthogonalRotation.h
         Scale.cpp Scale.h
         Transform.cpp Transform.h
+        UpscalingKernels.cpp UpscalingKernels.h
         UpscalingMethod.cpp UpscalingMethod.h
         Morphology.cpp Morphology.h
         IntegralImage.h

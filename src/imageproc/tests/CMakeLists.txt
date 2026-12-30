@@ -11,6 +11,7 @@ SET(
         TestOrthogonalRotation.cpp
         TestSkewFinder.cpp
         TestScale.cpp
+        TestAffineTransform.cpp
         TestTransform.cpp
         TestMorphology.cpp
         TestBinarize.cpp
