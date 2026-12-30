@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-test:
     name: ${{ matrix.name }}
@@ -15,20 +18,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: macOS Apple Silicon
+            os: macos-15
+            mac_qt: homebrew
+          - name: macOS Intel
+            os: macos-15-intel
+            mac_qt: aqt
           - name: Ubuntu 22.04
             os: ubuntu-22.04
-          - name: macOS
-            os: macos-latest
+          - name: Windows (MSYS2 UCRT64)
+            os: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       # Pin CMake below 3.30: with CMake >= 3.30 the project's
-      # IF(POLICY CMP0167) branch forces Boost CONFIG mode, which the
-      # distro/Homebrew Boost packages do not provide. 3.27 uses the
-      # module-mode FindBoost, which works with system Boost installations.
+      # IF(POLICY CMP0167) branch forces Boost CONFIG mode. 3.27 uses the
+      # module-mode FindBoost, which works with all supported Boost packages.
       - name: Install CMake
-        run: python -m pip install "cmake==3.27.9"
+        run: |
+          python -m pip install "cmake==3.27.9"
+          cmake --version
 
       - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'
@@ -41,16 +51,15 @@ jobs:
             libeigen3-dev libmupdf-dev libharfbuzz-dev libjbig2dec-dev \
             libmujs-dev libgumbo-dev pkg-config
 
-      # Qt 5 is no longer reliably installable via Homebrew (qt@5 is
-      # deprecated), so use prebuilt binaries from the official Qt
-      # archive via aqtinstall. The macOS archives are x86_64, so install
-      # Rosetta first when running on an arm64 runner.
-      - name: Install Qt 5 (macOS)
-        if: runner.os == 'macOS'
+      # Apple Silicon uses native arm64 Qt 5 from Homebrew.
+      - name: Install Qt 5 (macOS Apple Silicon)
+        if: matrix.mac_qt == 'homebrew'
+        run: brew install qt@5
+
+      # Intel uses the official x86_64 Qt 5.15.2 archive via aqtinstall.
+      - name: Install Qt 5 (macOS Intel)
+        if: matrix.mac_qt == 'aqt'
         run: |
-          if [ "$(uname -m)" = "arm64" ]; then
-            softwareupdate --install-rosetta --agree-to-license
-          fi
           python -m pip install "aqtinstall==3.3.0"
           aqt install-qt mac desktop 5.15.2 clang_64 --archives qtbase qtsvg qttools
 
@@ -58,34 +67,89 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install eigen boost mupdf exiv2 openjpeg libtiff jpeg-turbo libpng zlib
 
-      - name: Configure
-        shell: bash
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-svg
+            mingw-w64-ucrt-x86_64-qt5-tools
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-eigen3
+            mingw-w64-ucrt-x86_64-libmupdf
+            mingw-w64-ucrt-x86_64-exiv2
+            mingw-w64-ucrt-x86_64-openjpeg2
+            mingw-w64-ucrt-x86_64-libtiff
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Configure (Ubuntu)
+        if: runner.os == 'Linux'
+        run: cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure (macOS)
+        if: runner.os == 'macOS'
         run: |
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+          BREW_PREFIX="$(brew --prefix)"
+          if [ "${{ matrix.mac_qt }}" = "homebrew" ]; then
+            QT_PREFIX="$(brew --prefix qt@5)"
           else
-            BREW_PREFIX="$(brew --prefix)"
-            export PKG_CONFIG_PATH="$BREW_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-            cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_PREFIX_PATH "$HOME/Qt/5.15.2/clang_64;$BREW_PREFIX" \
-              -DEXIV2_DIR="$BREW_PREFIX" \
-              -DOPENJPEG_DIR="$BREW_PREFIX" \
-              -DBOOST_ROOT="$BREW_PREFIX" \
-              -DBOOST_INCLUDEDIR="$BREW_PREFIX/include" \
-              -DBOOST_LIBRARYDIR="$BREW_PREFIX/lib"
+            QT_PREFIX="$HOME/Qt/5.15.2/clang_64"
           fi
+          export PKG_CONFIG_PATH="$BREW_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH "$QT_PREFIX;$BREW_PREFIX" \
+            -DEXIV2_DIR="$BREW_PREFIX" \
+            -DOPENJPEG_DIR="$BREW_PREFIX" \
+            -DBOOST_ROOT="$BREW_PREFIX" \
+            -DBOOST_INCLUDEDIR="$BREW_PREFIX/include" \
+            -DBOOST_LIBRARYDIR="$BREW_PREFIX/lib"
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          PREFIX="$(cygpath -m "$MINGW_PREFIX")"
+          cmake -G Ninja -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PREFIX" \
+            -DEXIV2_DIR="$PREFIX" \
+            -DBOOST_ROOT="$PREFIX" \
+            -DBOOST_INCLUDEDIR="$PREFIX/include" \
+            -DBOOST_LIBRARYDIR="$PREFIX/lib"
 
       # Build only the test executables and their library dependencies.
       # This compiles the core libraries and runs the Boost test suites
       # without triggering the macOS app-bundle packaging/signing steps.
-      - name: Build tests
+      - name: Build tests (Unix)
+        if: runner.os != 'Windows'
         run: cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
 
-      - name: Run tests
-        shell: bash
+      - name: Build tests (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
+
+      - name: Run tests (Unix)
+        if: runner.os != 'Windows'
         run: |
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
-          else
-            ctest --test-dir build --output-on-failure
+          if [ "${{ matrix.mac_qt }}" = "homebrew" ]; then
+            QT_PREFIX="$(brew --prefix qt@5)"
+            export QT_PLUGIN_PATH="$QT_PREFIX/plugins"
+          elif [ "${{ matrix.mac_qt }}" = "aqt" ]; then
+            export QT_PLUGIN_PATH="$HOME/Qt/5.15.2/clang_64/plugins"
           fi
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+      - name: Run tests (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          export QT_PLUGIN_PATH="/ucrt64/share/qt5/plugins"
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
