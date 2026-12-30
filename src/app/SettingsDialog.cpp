@@ -190,6 +190,10 @@ SettingsDialog::~SettingsDialog()
     if (!m_accepted) {
         restoreSettings();
         storeSettingsTreeState(ui.treeWidget);
+        // Some controls update process-wide state immediately (for example
+        // the upscaling method).  Re-apply the restored settings so Cancel
+        // also reverts those globals, not just the QSettings file.
+        GlobalStaticSettings::updateSettings();
     } else {
         m_alignment.save(&m_settings);
         storeSettingsTreeState(ui.treeWidget);
