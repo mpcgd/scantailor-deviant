@@ -36,7 +36,9 @@
 #include "settings/globalstaticsettings.h"
 
 SettingsDialog::SettingsDialog(QWidget* parent)
-    :   QDialog(parent), m_accepted(false)
+    :   QDialog(parent),
+        m_oldUpscalingMethodOverride(GlobalStaticSettings::upscalingMethodOverride()),
+        m_accepted(false)
 {
     backupSettings();
 
@@ -114,9 +116,12 @@ void SettingsDialog::initLanguageList(QString cur_lang)
 
 void SettingsDialog::loadUpscalingMethod()
 {
-    QString const cur = m_settings.value(
-                            _key_output_upscaling_method, _key_output_upscaling_method_def
-                        ).toString();
+    QString cur = m_settings.value(
+                          _key_output_upscaling_method, _key_output_upscaling_method_def
+                      ).toString();
+    if (!GlobalStaticSettings::upscalingMethodOverride().isEmpty()) {
+        cur = GlobalStaticSettings::upscalingMethodOverride();
+    }
 
     ui.upscalingMethodValue->blockSignals(true);
     int idx = ui.upscalingMethodValue->findData(cur);
@@ -190,6 +195,9 @@ SettingsDialog::~SettingsDialog()
     if (!m_accepted) {
         restoreSettings();
         storeSettingsTreeState(ui.treeWidget);
+        // Restore a command-line --upscaling-method override and re-apply it
+        // if one was active when the dialog was opened.
+        GlobalStaticSettings::setUpscalingMethodOverride(m_oldUpscalingMethodOverride);
     } else {
         m_alignment.save(&m_settings);
         storeSettingsTreeState(ui.treeWidget);
@@ -212,6 +220,7 @@ SettingsDialog::on_dialogButtonClicked(QAbstractButton* btn)
                     m_settings.remove(key);
                 }
             }
+            GlobalStaticSettings::setUpscalingMethodOverride(QString());
             GlobalStaticSettings::updateSettings();
             GlobalStaticSettings::updateHotkeys();
             populateTreeWidget(ui.treeWidget);
@@ -852,6 +861,7 @@ void SettingsDialog::on_upscalingMethodValue_currentIndexChanged(int index)
     QString const method = ui.upscalingMethodValue->itemData(index).toString();
     m_settings.setValue(_key_output_upscaling_method, method);
 
+    GlobalStaticSettings::setUpscalingMethodOverride(QString());
     imageproc::UpscalingMethod const m = imageproc::upscalingMethodFromString(method);
     imageproc::setDefaultUpscalingMethod(m);
     GlobalStaticSettings::m_upscaling_method = method;

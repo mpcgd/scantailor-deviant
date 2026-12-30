@@ -183,6 +183,7 @@ private:
     Ui::SettingsDialog ui;
     QSettings m_settings;
     QSettings::SettingsMap m_oldSettings;
+    QString m_oldUpscalingMethodOverride;
     bool m_accepted;
     page_layout::Alignment m_alignment;
     double m_mmToUnit;

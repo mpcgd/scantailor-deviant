@@ -51,6 +51,12 @@ public:
     static void applyAppStyle(const QSettings& settings);
     static void updateSettings();
 
+    // A command-line --upscaling-method overrides output/upscaling_method
+    // until the user changes the choice in Settings. Pass an empty string to
+    // clear the override.
+    static void setUpscalingMethodOverride(QString const& method);
+    static QString upscalingMethodOverride();
+
     static void updateHotkeys();
     static QKeySequence createShortcut(const HotKeysId& id, int idx = 0);
     static QString getShortcutText(const HotKeysId& id, int idx = 0);
@@ -64,6 +70,8 @@ private:
     GlobalStaticSettings() {}
 
     inline static void updateParams();
+
+    static QString m_upscaling_method_override;
 
     static bool m_drawDeviants;
     static bool m_drawDeskewDeviants;

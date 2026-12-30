@@ -38,7 +38,7 @@
 #include "filters/page_layout/Settings.h"
 #include "Margins.h"
 #include "Despeckle.h"
-#include "imageproc/UpscalingMethod.h"
+#include "settings/globalstaticsettings.h"
 
 CommandLine CommandLine::m_globalInstance;
 
@@ -292,7 +292,7 @@ CommandLine::setup()
     m_defaultNull = fetchDefaultNull();
     m_upscalingMethod = fetchUpscalingMethod();
     if (!m_upscalingMethod.isEmpty()) {
-        imageproc::setDefaultUpscalingMethod(imageproc::upscalingMethodFromString(m_upscalingMethod));
+        GlobalStaticSettings::setUpscalingMethodOverride(m_upscalingMethod);
     }
 
     QRegularExpression exp("^.*(tif|tiff|jpg|jpeg|bmp|gif|png|pbm|pgm|ppm|xbm|xpm|pdf)$", QRegularExpression::CaseInsensitiveOption);
