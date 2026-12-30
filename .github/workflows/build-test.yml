@@ -1,0 +1,91 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 22.04
+            os: ubuntu-22.04
+          - name: macOS
+            os: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Pin CMake below 3.30: with CMake >= 3.30 the project's
+      # IF(POLICY CMP0167) branch forces Boost CONFIG mode, which the
+      # distro/Homebrew Boost packages do not provide. 3.27 uses the
+      # module-mode FindBoost, which works with system Boost installations.
+      - name: Install CMake
+        run: python -m pip install "cmake==3.27.9"
+
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qtbase5-dev libqt5svg5-dev qttools5-dev \
+            libtiff5-dev libjpeg-dev libpng-dev zlib1g-dev \
+            libboost-test-dev libcanberra-dev libopenjp2-7-dev libexiv2-dev \
+            libeigen3-dev libmupdf-dev libharfbuzz-dev libjbig2dec-dev \
+            libmujs-dev libgumbo-dev pkg-config
+
+      # Qt 5 is no longer reliably installable via Homebrew (qt@5 is
+      # deprecated), so use prebuilt binaries from the official Qt
+      # archive via aqtinstall. The macOS archives are x86_64, so install
+      # Rosetta first when running on an arm64 runner.
+      - name: Install Qt 5 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          if [ "$(uname -m)" = "arm64" ]; then
+            softwareupdate --install-rosetta --agree-to-license
+          fi
+          python -m pip install "aqtinstall==3.3.0"
+          aqt install-qt mac desktop 5.15.2 clang_64 --archives qtbase qtsvg qttools
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install eigen boost mupdf exiv2 openjpeg libtiff jpeg-turbo libpng zlib
+
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+          else
+            BREW_PREFIX="$(brew --prefix)"
+            export PKG_CONFIG_PATH="$BREW_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+            cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PREFIX_PATH "$HOME/Qt/5.15.2/clang_64;$BREW_PREFIX" \
+              -DEXIV2_DIR="$BREW_PREFIX" \
+              -DOPENJPEG_DIR="$BREW_PREFIX" \
+              -DBOOST_ROOT="$BREW_PREFIX" \
+              -DBOOST_INCLUDEDIR="$BREW_PREFIX/include" \
+              -DBOOST_LIBRARYDIR="$BREW_PREFIX/lib"
+          fi
+
+      # Build only the test executables and their library dependencies.
+      # This compiles the core libraries and runs the Boost test suites
+      # without triggering the macOS app-bundle packaging/signing steps.
+      - name: Build tests
+        run: cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
+
+      - name: Run tests
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+          else
+            ctest --test-dir build --output-on-failure
+          fi
