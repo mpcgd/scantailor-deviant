@@ -27,8 +27,10 @@
 #         -DBIN=<the executable just linked> \
 #         -P bundle_mupdf.cmake
 #
-# The script is idempotent: re-running it only touches files whose content or
-# load commands actually changed (change detection via SHA-256 + otool).
+# The script is idempotent: re-running it only touches files whose source
+# library or load commands actually changed.  Source hashes are tracked in a
+# sidecar stamp file outside the app bundle (rewritten copies differ from
+# their originals because of install_name_tool and codesign).
 
 if(NOT EXISTS "${SRC_LIB}")
     message(FATAL_ERROR "bundle_mupdf: MuPDF library not found: ${SRC_LIB}")
@@ -39,6 +41,68 @@ get_filename_component(BIN "${BIN}" REALPATH)
 get_filename_component(DEST_LIB "${DEST_LIB}" REALPATH)
 get_filename_component(DEST_DIR "${DEST_LIB}" DIRECTORY)
 file(MAKE_DIRECTORY "${DEST_DIR}")
+
+# Keep the source-hash stamp outside the .app bundle so it does not become
+# part of the sealed bundle resources (and is not installed with the app).
+set(STAMP_FILE "${DEST_DIR}/.bundle_mupdf_sources")
+string(FIND "${DEST_LIB}" ".app/Contents/" _app_contents_pos)
+if(NOT _app_contents_pos EQUAL -1)
+    string(SUBSTRING "${DEST_LIB}" 0 ${_app_contents_pos} _app_base)
+    get_filename_component(_app_parent "${_app_base}" DIRECTORY)
+    get_filename_component(_app_name "${_app_base}" NAME)
+    set(STAMP_FILE "${_app_parent}/.${_app_name}_bundle_mupdf_sources")
+endif()
+
+set_property(GLOBAL PROPERTY BUNDLE_MUPDF_SOURCE_HASHES "")
+if(EXISTS "${STAMP_FILE}")
+    file(STRINGS "${STAMP_FILE}" _stamp_lines)
+    foreach(_line IN LISTS _stamp_lines)
+        string(FIND "${_line}" "|" _sep)
+        if(_sep GREATER 0)
+            string(SUBSTRING "${_line}" 0 ${_sep} _stamp_name)
+            math(EXPR _hash_start "${_sep} + 1")
+            string(SUBSTRING "${_line}" ${_hash_start} -1 _stamp_hash)
+            set_property(GLOBAL APPEND PROPERTY BUNDLE_MUPDF_SOURCE_HASHES
+                "${_stamp_name}|${_stamp_hash}")
+        endif()
+    endforeach()
+endif()
+
+function(stamp_hash_get _base _out_var)
+    get_property(_entries GLOBAL PROPERTY BUNDLE_MUPDF_SOURCE_HASHES)
+    set(_result "")
+    foreach(_entry IN LISTS _entries)
+        string(REPLACE "|" ";" _parts "${_entry}")
+        list(GET _parts 0 _entry_name)
+        list(GET _parts 1 _entry_hash)
+        if(_entry_name STREQUAL _base)
+            set(_result "${_entry_hash}")
+        endif()
+    endforeach()
+    set(${_out_var} "${_result}" PARENT_SCOPE)
+endfunction()
+
+function(stamp_hash_set _base _hash)
+    get_property(_entries GLOBAL PROPERTY BUNDLE_MUPDF_SOURCE_HASHES)
+    set(_new_entries "")
+    set(_updated FALSE)
+    foreach(_entry IN LISTS _entries)
+        string(REPLACE "|" ";" _parts "${_entry}")
+        list(GET _parts 0 _entry_name)
+        if(_entry_name STREQUAL _base)
+            if(NOT _hash STREQUAL "")
+                list(APPEND _new_entries "${_base}|${_hash}")
+            endif()
+            set(_updated TRUE)
+        else()
+            list(APPEND _new_entries "${_entry}")
+        endif()
+    endforeach()
+    if(NOT _updated AND NOT _hash STREQUAL "")
+        list(APPEND _new_entries "${_base}|${_hash}")
+    endif()
+    set_property(GLOBAL PROPERTY BUNDLE_MUPDF_SOURCE_HASHES "${_new_entries}")
+endfunction()
 
 set(BUNDLED_ID "@rpath/libmupdf.dylib")
 
@@ -229,12 +293,13 @@ function(bundle_closure)
             if(NOT _dep_base IN_LIST _visited)
                 list(APPEND _visited "${_dep_base}")
                 file(SHA256 "${_src_real}" _src_hash)
-                set(_tgt_hash "")
-                if(EXISTS "${_target}")
-                    file(SHA256 "${_target}" _tgt_hash)
-                endif()
+                stamp_hash_get("${_dep_base}" _stamped_hash)
                 set(_touched FALSE)
-                if(NOT _tgt_hash STREQUAL _src_hash)
+                set(_needs_copy TRUE)
+                if(EXISTS "${_target}" AND _stamped_hash STREQUAL _src_hash)
+                    set(_needs_copy FALSE)
+                endif()
+                if(_needs_copy)
                     file(REMOVE "${_target}")
                     execute_process(
                         COMMAND ${CMAKE_COMMAND} -E copy "${_src_real}" "${_target}"
@@ -242,6 +307,7 @@ function(bundle_closure)
                     if(NOT _copyres EQUAL 0)
                         message(FATAL_ERROR "bundle_mupdf: copy failed: ${_src_real}")
                     endif()
+                    stamp_hash_set("${_dep_base}" "${_src_hash}")
                     set(_touched TRUE)
                 endif()
                 # Give the copy the @rpath install name everyone references.
@@ -272,13 +338,12 @@ endfunction()
 # 1. Snapshot the exact linked MuPDF library (only re-copies when changed).
 # ---------------------------------------------------------------------------
 file(SHA256 "${SRC_LIB}" _src_hash)
+stamp_hash_get("libmupdf.dylib" _stamped_hash)
 set(_copy TRUE)
-if(EXISTS "${DEST_LIB}")
-    file(SHA256 "${DEST_LIB}" _dst_hash)
-    if(_dst_hash STREQUAL _src_hash)
-        set(_copy FALSE)
-    endif()
+if(EXISTS "${DEST_LIB}" AND _stamped_hash STREQUAL _src_hash)
+    set(_copy FALSE)
 endif()
+set(_dest_touched FALSE)
 if(_copy)
     file(REMOVE "${DEST_LIB}")
     execute_process(
@@ -287,6 +352,8 @@ if(_copy)
     if(NOT _copyres EQUAL 0)
         message(FATAL_ERROR "bundle_mupdf: copy failed: ${SRC_LIB}")
     endif()
+    stamp_hash_set("libmupdf.dylib" "${_src_hash}")
+    set(_dest_touched TRUE)
     message(STATUS "bundle_mupdf: snapshot refreshed")
 endif()
 
@@ -299,10 +366,13 @@ if(NOT _dest_id STREQUAL BUNDLED_ID)
     if(NOT _intres EQUAL 0)
         message(FATAL_ERROR "bundle_mupdf: install_name_tool -id failed on ${DEST_LIB}")
     endif()
+    set(_dest_touched TRUE)
 endif()
-# Modifying a dylib invalidates its (ad-hoc) signature; macOS kills any
-# process that maps an invalid page, so always re-sign.
-skin_and_sign("${DEST_LIB}")
+# Modifying a dylib invalidates its (ad-hoc) signature; re-sign only when this
+# run actually changed the copy.
+if(_dest_touched)
+    skin_and_sign("${DEST_LIB}")
+endif()
 
 # 3. Bundle the whole dependency closure of the snapshot.
 bundle_closure()
@@ -345,5 +415,22 @@ if(NOT _bin_ref_pos EQUAL -1)
         if(NOT _csb_result EQUAL 0)
             message(WARNING "bundle_mupdf: ad-hoc re-sign of ${_bundle_dir} failed")
         endif()
+    endif()
+endif()
+
+# Persist the source-hash map so subsequent runs can skip unchanged copies.
+get_property(_stamp_entries GLOBAL PROPERTY BUNDLE_MUPDF_SOURCE_HASHES)
+if(_stamp_entries)
+    list(SORT _stamp_entries)
+    set(_stamp_content "")
+    foreach(_entry IN LISTS _stamp_entries)
+        string(APPEND _stamp_content "${_entry}\n")
+    endforeach()
+    set(_old_content "")
+    if(EXISTS "${STAMP_FILE}")
+        file(READ "${STAMP_FILE}" _old_content)
+    endif()
+    if(NOT _old_content STREQUAL _stamp_content)
+        file(WRITE "${STAMP_FILE}" "${_stamp_content}")
     endif()
 endif()

@@ -198,6 +198,10 @@ SettingsDialog::~SettingsDialog()
         // Restore a command-line --upscaling-method override and re-apply it
         // if one was active when the dialog was opened.
         GlobalStaticSettings::setUpscalingMethodOverride(m_oldUpscalingMethodOverride);
+        // Some controls update process-wide state immediately (for example
+        // the upscaling method).  Re-apply the restored settings so Cancel
+        // also reverts those globals, not just the QSettings file.
+        GlobalStaticSettings::updateSettings();
     } else {
         m_alignment.save(&m_settings);
         storeSettingsTreeState(ui.treeWidget);
