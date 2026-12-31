@@ -18,8 +18,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macOS 26 arm64 ships Xcode 26.6 / SDK 26.5. The xcode-27 label
+          # currently fails to acquire hosted runners for public repositories
+          # (actions/runner-images#15616), so use the latest reliably
+          # available arm64 image while keeping the macOS 15.0 deployment
+          # target.
           - name: macOS Apple Silicon
-            os: xcode-27
+            os: macos-26
             mac_arch: arm64
             mac_deploy: "15.0"
             mac_conda_override_osx: ""
