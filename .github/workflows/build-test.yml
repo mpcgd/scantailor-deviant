@@ -3,6 +3,7 @@ name: Build and Test
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -28,15 +29,19 @@ jobs:
             mac_arch: arm64
             mac_deploy: "15.0"
             mac_conda_override_osx: ""
+            package_name: scantailor-deviant-macos-arm64
           - name: macOS Intel
             os: macos-26-intel
             mac_arch: x86_64
             mac_deploy: "10.13"
             mac_conda_override_osx: "10.13"
+            package_name: scantailor-deviant-macos-x86_64
           - name: Ubuntu 22.04
             os: ubuntu-22.04
+            package_name: scantailor-deviant-linux-x86_64
           - name: Windows (MSYS2 UCRT64)
             os: windows-latest
+            package_name: scantailor-deviant-windows-x86_64
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -161,10 +166,20 @@ jobs:
         shell: msys2 {0}
         run: cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
 
-      - name: Build application (macOS)
-        if: runner.os == 'macOS'
+      - name: Build application (Unix)
+        if: runner.os != 'Windows'
         run: |
-          export PATH="$DEPS_PREFIX/bin:$PATH"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            export PATH="$DEPS_PREFIX/bin:$PATH"
+          fi
+          cmake --build build \
+            --target scantailor-deviant scantailor-deviant-cli compile_translations \
+            --parallel 2
+
+      - name: Build application (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
           cmake --build build \
             --target scantailor-deviant scantailor-deviant-cli compile_translations \
             --parallel 2
@@ -212,19 +227,63 @@ jobs:
               sys.exit(1)
           PY
 
+      - name: Package application (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          INSTALL_ROOT="$RUNNER_TEMP/install"
+          rm -rf "$INSTALL_ROOT"
+          cmake --install build --prefix "$INSTALL_ROOT/scantailor-deviant"
+          (
+            cd "$INSTALL_ROOT"
+            cmake -E tar cf "$RUNNER_TEMP/${{ matrix.package_name }}.zip" \
+              --format=zip -- scantailor-deviant
+          )
+
+      - name: Package application (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          INSTALL_ROOT="$(cygpath -u "$RUNNER_TEMP")/install"
+          INSTALL_DIR="$INSTALL_ROOT/scantailor-deviant"
+          rm -rf "$INSTALL_ROOT"
+          mkdir -p "$INSTALL_DIR"
+          cmake --install build --prefix "$(cygpath -m "$INSTALL_DIR")"
+          # Bundle every non-system DLL imported by the executables and Qt
+          # plugins; MSYS2 dependencies live under $MINGW_PREFIX.
+          find "$INSTALL_DIR" -type f \( -iname '*.exe' -o -iname '*.dll' \) \
+            -print0 |
+          while IFS= read -r -d '' target; do
+            ldd "$target" 2>/dev/null
+          done |
+          awk '{ for (i = 1; i <= NF; i++) if ($i == "=>") { print $(i + 1); break } }' |
+          sort -u |
+          while IFS= read -r dep; do
+            case "$dep" in
+              "$MINGW_PREFIX"/*)
+                if [ -f "$dep" ]; then
+                  cp -f "$dep" "$INSTALL_DIR/$(basename "$dep")"
+                fi
+                ;;
+            esac
+          done
+          (
+            cd "$INSTALL_ROOT"
+            cmake -E tar cf "$(cygpath -m "$RUNNER_TEMP/${{ matrix.package_name }}.zip")" \
+              --format=zip -- scantailor-deviant
+          )
+
       - name: Archive application bundle (macOS)
         if: runner.os == 'macOS'
         run: |
           ditto -c -k --sequesterRsrc --keepParent \
             "$RUNNER_TEMP/install/scantailor-deviant.app" \
-            "$RUNNER_TEMP/scantailor-deviant-macos-${{ matrix.mac_arch }}.zip"
+            "$RUNNER_TEMP/${{ matrix.package_name }}.zip"
 
-      - name: Upload application bundle (macOS)
-        if: runner.os == 'macOS'
+      - name: Upload application package
         uses: actions/upload-artifact@v7
         with:
-          name: scantailor-deviant-macos-${{ matrix.mac_arch }}
-          path: ${{ runner.temp }}/scantailor-deviant-macos-${{ matrix.mac_arch }}.zip
+          name: ${{ matrix.package_name }}
+          path: ${{ runner.temp }}/${{ matrix.package_name }}.zip
           if-no-files-found: error
 
       - name: Run tests (Unix)
@@ -242,3 +301,42 @@ jobs:
         run: |
           export QT_PLUGIN_PATH="/ucrt64/share/qt5/plugins"
           QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+  release:
+    name: Publish release
+    needs: build-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          assets=(
+            scantailor-deviant-macos-arm64.zip
+            scantailor-deviant-macos-x86_64.zip
+            scantailor-deviant-linux-x86_64.zip
+            scantailor-deviant-windows-x86_64.zip
+          )
+          for asset in "${assets[@]}"; do
+            if [ ! -f "release-assets/$asset" ]; then
+              echo "::error::Missing release asset: $asset"
+              exit 1
+            fi
+          done
+          ls -lh release-assets/*.zip
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes
+          fi
+          gh release upload "$TAG_NAME" release-assets/*.zip --clobber
