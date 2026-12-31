@@ -34,7 +34,7 @@ jobs:
             os: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # On Linux pin CMake below 3.30: with CMake >= 3.30 the project's
       # IF(POLICY CMP0167) branch forces Boost CONFIG mode. 3.27 uses the
@@ -216,7 +216,7 @@ jobs:
 
       - name: Upload application bundle (macOS)
         if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: scantailor-deviant-macos-${{ matrix.mac_arch }}
           path: ${{ runner.temp }}/scantailor-deviant-macos-${{ matrix.mac_arch }}.zip
