@@ -19,13 +19,9 @@ jobs:
       matrix:
         include:
           - name: macOS Apple Silicon
-            os: macos-latest
-            mac_qt: homebrew
-            mac_deps: homebrew
+            os: xcode-27
           - name: macOS Intel
-            os: macos-15-intel
-            mac_qt: aqt
-            mac_deps: conda
+            os: macos-26-intel
           - name: Ubuntu 22.04
             os: ubuntu-22.04
           - name: Windows (MSYS2 UCRT64)
@@ -34,13 +30,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # On Unix pin CMake below 3.30: with CMake >= 3.30 the project's
+      # On Linux pin CMake below 3.30: with CMake >= 3.30 the project's
       # IF(POLICY CMP0167) branch forces Boost CONFIG mode. 3.27 uses the
-      # module-mode FindBoost, which works with the distro/Homebrew Boost.
-      # Windows uses the MSYS2 CMake package (4.x), whose Boost ships a
-      # BoostConfig.cmake that the CONFIG branch consumes.
-      - name: Install CMake (Unix)
-        if: runner.os != 'Windows' && matrix.mac_deps != 'conda'
+      # module-mode FindBoost, which works with the distro Boost.
+      # macOS uses the conda-forge CMake (4.x), and Windows uses the MSYS2
+      # CMake package (4.x); both Boost packages ship a BoostConfig.cmake
+      # that the CONFIG branch consumes.
+      - name: Install CMake (Linux)
+        if: runner.os == 'Linux'
         run: |
           python -m pip install "cmake==3.27.9"
           cmake --version
@@ -56,36 +53,26 @@ jobs:
             libeigen3-dev libmupdf-dev libharfbuzz-dev libjbig2dec-dev \
             libmujs-dev libgumbo-dev pkg-config
 
-      # Apple Silicon uses native arm64 Qt 5 from Homebrew.
-      - name: Install Qt 5 (macOS Apple Silicon)
-        if: matrix.mac_qt == 'homebrew'
-        run: brew install qt@5
-
-      # Intel uses the official x86_64 Qt 5.15.2 archive via aqtinstall.
-      - name: Install Qt 5 (macOS Intel)
-        if: matrix.mac_qt == 'aqt'
-        run: |
-          python -m pip install "aqtinstall==3.3.0"
-          aqt install-qt mac desktop 5.15.2 clang_64 --archives qtbase qtsvg qttools
-
-      - name: Install dependencies (macOS Apple Silicon)
-        if: runner.os == 'macOS' && matrix.mac_deps == 'homebrew'
-        run: brew install eigen boost mupdf exiv2 openjpeg libtiff jpeg-turbo libpng zlib
-
       # Homebrew no longer provides Intel macOS bottles for these formulae,
-      # which makes brew compile all of Boost, MuPDF and their dependencies
-      # from source. Use prebuilt conda-forge packages on the Intel runner.
-      - name: Install dependencies (macOS Intel)
-        if: runner.os == 'macOS' && matrix.mac_deps == 'conda'
+      # and its current arm64 bottles are built for the runner OS rather than
+      # macOS 15. Use prebuilt conda-forge packages on both macOS jobs; they
+      # are built with a macOS 11 deployment target.
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
         run: |
           DEPS_PREFIX="$RUNNER_TEMP/macos-deps"
+          if [ "$(uname -m)" = "arm64" ]; then
+            MM_ARCH=osx-arm64
+          else
+            MM_ARCH=osx-64
+          fi
           mkdir -p "$RUNNER_TEMP/micromamba/bin"
-          curl -Ls https://micro.mamba.pm/api/micromamba/osx-64/latest \
+          curl -Ls "https://micro.mamba.pm/api/micromamba/${MM_ARCH}/latest" \
             | tar -xj -C "$RUNNER_TEMP/micromamba" bin/micromamba
           "$RUNNER_TEMP/micromamba/bin/micromamba" create -y -p "$DEPS_PREFIX" \
             --channel conda-forge --override-channels \
             cmake libboost-devel mupdf exiv2 openjpeg libtiff libjpeg-turbo \
-            libpng zlib eigen pkg-config
+            libpng zlib eigen qt-main pkg-config
           "$DEPS_PREFIX/bin/cmake" --version
           echo "DEPS_PREFIX=$DEPS_PREFIX" >> "$GITHUB_ENV"
 
@@ -121,20 +108,14 @@ jobs:
       - name: Configure (macOS)
         if: runner.os == 'macOS'
         run: |
-          if [ "${{ matrix.mac_deps }}" = "conda" ]; then
-            PREFIX="$DEPS_PREFIX"
-            export PATH="$PREFIX/bin:$PATH"
-          else
-            PREFIX="$(brew --prefix)"
-          fi
-          if [ "${{ matrix.mac_qt }}" = "homebrew" ]; then
-            QT_PREFIX="$(brew --prefix qt@5)"
-          else
-            QT_PREFIX="$HOME/Qt/5.15.2/clang_64"
-          fi
+          PREFIX="$DEPS_PREFIX"
+          export PATH="$PREFIX/bin:$PATH"
+          echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+          echo "Compile SDK: $(xcrun --show-sdk-version) ($(xcrun --show-sdk-path))"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$PREFIX" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_PREFIX_PATH="$PREFIX" \
             -DEXIV2_DIR="$PREFIX" \
             -DOPENJPEG_DIR="$PREFIX" \
             -DBOOST_ROOT="$PREFIX" \
@@ -156,7 +137,7 @@ jobs:
       - name: Build tests (Unix)
         if: runner.os != 'Windows'
         run: |
-          if [ "${{ matrix.mac_deps }}" = "conda" ]; then
+          if [ "${{ runner.os }}" = "macOS" ]; then
             export PATH="$DEPS_PREFIX/bin:$PATH"
           fi
           cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
@@ -169,14 +150,9 @@ jobs:
       - name: Run tests (Unix)
         if: runner.os != 'Windows'
         run: |
-          if [ "${{ matrix.mac_deps }}" = "conda" ]; then
+          if [ "${{ runner.os }}" = "macOS" ]; then
             export PATH="$DEPS_PREFIX/bin:$PATH"
-          fi
-          if [ "${{ matrix.mac_qt }}" = "homebrew" ]; then
-            QT_PREFIX="$(brew --prefix qt@5)"
-            export QT_PLUGIN_PATH="$QT_PREFIX/plugins"
-          elif [ "${{ matrix.mac_qt }}" = "aqt" ]; then
-            export QT_PLUGIN_PATH="$HOME/Qt/5.15.2/clang_64/plugins"
+            export QT_PLUGIN_PATH="$DEPS_PREFIX/plugins"
           fi
           QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 
