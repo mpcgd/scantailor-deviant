@@ -71,7 +71,10 @@ BOOST_AUTO_TEST_CASE(test_positive_detection)
 
     SkewFinder skew_finder;
     Skew const skew(skew_finder.findSkew(BinaryImage(image)));
-    BOOST_REQUIRE(fabs(skew.angle() - 4.5) < 0.15);
+    BOOST_REQUIRE_MESSAGE(
+        fabs(skew.angle() - 4.5) < 0.15,
+        "detected skew " << skew.angle() << " degrees (confidence "
+            << skew.confidence() << ")");
     BOOST_CHECK(skew.confidence() >= Skew::GOOD_CONFIDENCE);
 }
 
