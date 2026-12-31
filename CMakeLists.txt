@@ -243,50 +243,56 @@ ENDIF(CANBERRA_FOUND)
 
 # Add MuPDF dependencies in the correct order (dependent libraries first)
 IF(MuPDF_FOUND)
-    # MuPDF static library needs its dependencies explicitly linked
-    # Order: mupdf, freetype, jbig2dec, jpeg, openjpeg, zlib, math, harfbuzz, mujs, gumbo
-    FIND_LIBRARY(FREETYPE_LIBRARY NAMES freetype)
-    FIND_LIBRARY(JBIG2DEC_LIBRARY NAMES jbig2dec)
-    FIND_LIBRARY(MATH_LIBRARY NAMES m)
-    FIND_LIBRARY(HARFBUZZ_LIBRARY NAMES harfbuzz)
-    FIND_LIBRARY(MUJS_LIBRARY NAMES mujs)
-    FIND_LIBRARY(GUMBO_LIBRARY NAMES gumbo)
+    # A shared MuPDF library carries its own dependencies. Only a static
+    # MuPDF archive needs its transitive dependencies linked explicitly.
+    IF(MuPDF_USING_STATIC_LIBRARY)
+        # MuPDF static library needs its dependencies explicitly linked
+        # Order: mupdf, freetype, jbig2dec, jpeg, openjpeg, zlib, math, harfbuzz, mujs, gumbo
+        FIND_LIBRARY(FREETYPE_LIBRARY NAMES freetype)
+        FIND_LIBRARY(JBIG2DEC_LIBRARY NAMES jbig2dec)
+        FIND_LIBRARY(MATH_LIBRARY NAMES m)
+        FIND_LIBRARY(HARFBUZZ_LIBRARY NAMES harfbuzz)
+        FIND_LIBRARY(MUJS_LIBRARY NAMES mujs)
+        FIND_LIBRARY(GUMBO_LIBRARY NAMES gumbo)
 
-    # For Ubuntu static builds, we need explicit dependencies
-    IF(UNIX AND NOT APPLE)
-        # Ensure math library is linked first
-        IF(MATH_LIBRARY)
-            LIST(APPEND EXTRA_LIBS ${MATH_LIBRARY})
-        ENDIF()
-        # Ensure zlib is linked (required by libtiff via MuPDF)
-        LIST(APPEND EXTRA_LIBS ${ZLIB_LIBRARY})
-        # Add HarfBuzz for text rendering
-        IF(HARFBUZZ_LIBRARY)
-            LIST(APPEND EXTRA_LIBS ${HARFBUZZ_LIBRARY})
-        ENDIF()
-        # Add MuJS for JavaScript support in MuPDF
-        IF(MUJS_LIBRARY)
-            LIST(APPEND EXTRA_LIBS ${MUJS_LIBRARY})
-        ENDIF()
-        # Add Gumbo for HTML parsing in MuPDF
-        IF(GUMBO_LIBRARY)
-            LIST(APPEND EXTRA_LIBS ${GUMBO_LIBRARY})
+        # For Ubuntu static builds, we need explicit dependencies
+        IF(UNIX AND NOT APPLE)
+            # Ensure math library is linked first
+            IF(MATH_LIBRARY)
+                LIST(APPEND EXTRA_LIBS ${MATH_LIBRARY})
+            ENDIF()
+            # Ensure zlib is linked (required by libtiff via MuPDF)
+            LIST(APPEND EXTRA_LIBS ${ZLIB_LIBRARY})
+            # Add HarfBuzz for text rendering
+            IF(HARFBUZZ_LIBRARY)
+                LIST(APPEND EXTRA_LIBS ${HARFBUZZ_LIBRARY})
+            ENDIF()
+            # Add MuJS for JavaScript support in MuPDF
+            IF(MUJS_LIBRARY)
+                LIST(APPEND EXTRA_LIBS ${MUJS_LIBRARY})
+            ENDIF()
+            # Add Gumbo for HTML parsing in MuPDF
+            IF(GUMBO_LIBRARY)
+                LIST(APPEND EXTRA_LIBS ${GUMBO_LIBRARY})
+            ENDIF()
         ENDIF()
     ENDIF()
 
     LIST(APPEND EXTRA_LIBS ${MuPDF_LIBRARIES})
 
-    IF(FREETYPE_LIBRARY)
-        LIST(APPEND EXTRA_LIBS ${FREETYPE_LIBRARY})
-    ENDIF()
-    IF(JBIG2DEC_LIBRARY)
-        LIST(APPEND EXTRA_LIBS ${JBIG2DEC_LIBRARY})
-    ENDIF()
-    # jpeg, openjpeg, zlib, math are handled above or in pkg-config
+    IF(MuPDF_USING_STATIC_LIBRARY)
+        IF(FREETYPE_LIBRARY)
+            LIST(APPEND EXTRA_LIBS ${FREETYPE_LIBRARY})
+        ENDIF()
+        IF(JBIG2DEC_LIBRARY)
+            LIST(APPEND EXTRA_LIBS ${JBIG2DEC_LIBRARY})
+        ENDIF()
+        # jpeg, openjpeg, zlib, math are handled above or in pkg-config
 
-    # For Ubuntu static builds, ensure JPEG dependency is met
-    IF(UNIX AND NOT APPLE)
-        LIST(APPEND EXTRA_LIBS ${JPEG_LIBRARY})
+        # For Ubuntu static builds, ensure JPEG dependency is met
+        IF(UNIX AND NOT APPLE)
+            LIST(APPEND EXTRA_LIBS ${JPEG_LIBRARY})
+        ENDIF()
     ENDIF()
 ENDIF()
 
