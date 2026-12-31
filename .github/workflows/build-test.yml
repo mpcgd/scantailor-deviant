@@ -134,7 +134,7 @@ jobs:
           fi
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH "$QT_PREFIX;$PREFIX" \
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX;$PREFIX" \
             -DEXIV2_DIR="$PREFIX" \
             -DOPENJPEG_DIR="$PREFIX" \
             -DBOOST_ROOT="$PREFIX" \
