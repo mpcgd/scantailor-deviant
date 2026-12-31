@@ -248,6 +248,12 @@ jobs:
           rm -rf "$INSTALL_ROOT"
           mkdir -p "$INSTALL_DIR"
           cmake --install build --prefix "$(cygpath -m "$INSTALL_DIR")"
+          # Bundle the Qt plugins the application needs at runtime.
+          for plugin_dir in platforms styles imageformats iconengines; do
+            if [ -d "$MINGW_PREFIX/share/qt5/plugins/$plugin_dir" ]; then
+              cp -a "$MINGW_PREFIX/share/qt5/plugins/$plugin_dir" "$INSTALL_DIR/"
+            fi
+          done
           # Bundle every non-system DLL imported by the executables and Qt
           # plugins; MSYS2 dependencies live under $MINGW_PREFIX.
           find "$INSTALL_DIR" -type f \( -iname '*.exe' -o -iname '*.dll' \) \
@@ -320,6 +326,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
