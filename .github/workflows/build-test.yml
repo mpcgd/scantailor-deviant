@@ -182,11 +182,16 @@ jobs:
                   out = subprocess.run(
                       ["otool", "-l", path], capture_output=True, text=True
                   ).stdout
-                  if "LC_BUILD_VERSION" in out:
-                      match = re.search(r"\bminos (\S+)", out)
-                  elif "LC_VERSION_MIN_MACOSX" in out:
-                      match = re.search(r"\bversion (\S+)", out)
-                  else:
+                  match = re.search(
+                      r"cmd LC_BUILD_VERSION\b.*?\bminos (\S+)", out, re.S
+                  )
+                  if match is None:
+                      match = re.search(
+                          r"cmd LC_VERSION_MIN_MACOSX\b.*?\bversion (\S+)",
+                          out,
+                          re.S,
+                      )
+                  if match is None:
                       continue
                   value = tuple(int(x) for x in match.group(1).split("."))
                   highest = max(highest, value)
