@@ -20,8 +20,14 @@ jobs:
         include:
           - name: macOS Apple Silicon
             os: xcode-27
+            mac_arch: arm64
+            mac_deploy: "15.0"
+            mac_conda_override_osx: ""
           - name: macOS Intel
             os: macos-26-intel
+            mac_arch: x86_64
+            mac_deploy: "10.13"
+            mac_conda_override_osx: "10.13"
           - name: Ubuntu 22.04
             os: ubuntu-22.04
           - name: Windows (MSYS2 UCRT64)
@@ -55,8 +61,9 @@ jobs:
 
       # Homebrew no longer provides Intel macOS bottles for these formulae,
       # and its current arm64 bottles are built for the runner OS rather than
-      # macOS 15. Use prebuilt conda-forge packages on both macOS jobs; they
-      # are built with a macOS 11 deployment target.
+      # macOS 15. Use prebuilt conda-forge packages on both macOS jobs.
+      # On Intel, advertise macOS 10.13 as the target OS to the solver so it
+      # selects package builds compatible with that deployment target.
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -65,6 +72,9 @@ jobs:
             MM_ARCH=osx-arm64
           else
             MM_ARCH=osx-64
+          fi
+          if [ -n "${{ matrix.mac_conda_override_osx }}" ]; then
+            export CONDA_OVERRIDE_OSX="${{ matrix.mac_conda_override_osx }}"
           fi
           mkdir -p "$RUNNER_TEMP/micromamba/bin"
           curl -Ls "https://micro.mamba.pm/api/micromamba/${MM_ARCH}/latest" \
@@ -112,9 +122,10 @@ jobs:
           export PATH="$PREFIX/bin:$PATH"
           echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
           echo "Compile SDK: $(xcrun --show-sdk-version) ($(xcrun --show-sdk-path))"
+          echo "Deployment target: ${{ matrix.mac_deploy }}"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="${{ matrix.mac_deploy }}" \
             -DCMAKE_PREFIX_PATH="$PREFIX" \
             -DEXIV2_DIR="$PREFIX" \
             -DOPENJPEG_DIR="$PREFIX" \
@@ -131,9 +142,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$PREFIX" \
             -DEXIV2_DIR="$PREFIX"
 
-      # Build only the test executables and their library dependencies.
-      # This compiles the core libraries and runs the Boost test suites
-      # without triggering the macOS app-bundle packaging/signing steps.
+      # Build the test executables and their library dependencies.
       - name: Build tests (Unix)
         if: runner.os != 'Windows'
         run: |
@@ -146,6 +155,67 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
+
+      - name: Build application (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          export PATH="$DEPS_PREFIX/bin:$PATH"
+          cmake --build build \
+            --target scantailor-deviant scantailor-deviant-cli compile_translations \
+            --parallel 2
+
+      - name: Install application bundle (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          INSTALL_DIR="$RUNNER_TEMP/install"
+          APP="$INSTALL_DIR/scantailor-deviant.app"
+          cmake --install build --prefix "$INSTALL_DIR"
+          python3 - "$APP" "${{ matrix.mac_deploy }}" <<'PY'
+          import os, re, subprocess, sys
+          app, target = sys.argv[1], sys.argv[2]
+          target_v = tuple(int(x) for x in target.split("."))
+          highest = (0, 0)
+          bad = []
+          for root, _, files in os.walk(app):
+              for name in files:
+                  path = os.path.join(root, name)
+                  out = subprocess.run(
+                      ["otool", "-l", path], capture_output=True, text=True
+                  ).stdout
+                  if "LC_BUILD_VERSION" in out:
+                      match = re.search(r"\bminos (\S+)", out)
+                  elif "LC_VERSION_MIN_MACOSX" in out:
+                      match = re.search(r"\bversion (\S+)", out)
+                  else:
+                      continue
+                  value = tuple(int(x) for x in match.group(1).split("."))
+                  highest = max(highest, value)
+                  if value > target_v:
+                      bad.append((match.group(1), os.path.relpath(path, app)))
+          print(
+              f"Bundle deployment target: {target}; "
+              f"highest bundled minimum: {'.'.join(map(str, highest))}"
+          )
+          if bad:
+              for value, path in bad[:20]:
+                  print(f"  requires macOS {value}: {path}")
+              sys.exit(1)
+          PY
+
+      - name: Archive application bundle (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$RUNNER_TEMP/install/scantailor-deviant.app" \
+            "$RUNNER_TEMP/scantailor-deviant-macos-${{ matrix.mac_arch }}.zip"
+
+      - name: Upload application bundle (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scantailor-deviant-macos-${{ matrix.mac_arch }}
+          path: ${{ runner.temp }}/scantailor-deviant-macos-${{ matrix.mac_arch }}.zip
+          if-no-files-found: error
 
       - name: Run tests (Unix)
         if: runner.os != 'Windows'
