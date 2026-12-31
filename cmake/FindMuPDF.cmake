@@ -60,13 +60,21 @@ find_library(MuPDF_STATIC_LIBRARY
         ${CMAKE_INSTALL_PREFIX}/lib
 )
 
-# Prefer shared library over static
-if(MuPDF_SHARED_LIBRARY AND NOT "${MuPDF_SHARED_LIBRARY}" MATCHES "\\.a$")
+# Prefer shared library over static.  Windows import libraries end in
+# ".dll.a" but represent the shared DLL, not a static archive.
+if(MuPDF_SHARED_LIBRARY AND
+   (NOT "${MuPDF_SHARED_LIBRARY}" MATCHES "\\.a$" OR
+    "${MuPDF_SHARED_LIBRARY}" MATCHES "\\.dll\\.a$"))
     set(MuPDF_LIBRARY ${MuPDF_SHARED_LIBRARY})
 elseif(MuPDF_STATIC_LIBRARY)
     set(MuPDF_LIBRARY ${MuPDF_STATIC_LIBRARY})
 elseif(MuPDFFIND_STATIC_LIBRARY)
     set(MuPDF_LIBRARY ${MuPDF_STATIC_LIBRARY})
+endif()
+
+set(MuPDF_USING_STATIC_LIBRARY FALSE)
+if(MuPDF_LIBRARY MATCHES "\\.a$" AND NOT MuPDF_LIBRARY MATCHES "\\.dll\\.a$")
+    set(MuPDF_USING_STATIC_LIBRARY TRUE)
 endif()
 
 # Extract version from header if not found via pkg-config
@@ -90,8 +98,9 @@ if(MuPDF_FOUND)
     set(MuPDF_LIBRARIES ${MuPDF_LIBRARY})
     set(MuPDF_DEFINITIONS ${MuPDF_CFLAGS_OTHER})
 
-    # If pkg-config was found, it may have additional library dependencies
-    if(PKG_CONFIG_FOUND AND MuPDF_FOUND)
+    # pkg-config's private libraries are only needed when linking a static
+    # MuPDF archive.  Shared libraries carry their own dependencies.
+    if(PKG_CONFIG_FOUND AND MuPDF_USING_STATIC_LIBRARY)
         foreach(extra_lib ${MuPDF_STATIC_LIBRARIES})
             if (NOT "${extra_lib}" STREQUAL "mupdf") # Avoid duplicating the main lib
                 list(APPEND MuPDF_LIBRARIES ${extra_lib})
