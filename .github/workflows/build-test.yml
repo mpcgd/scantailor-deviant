@@ -19,7 +19,7 @@ jobs:
       matrix:
         include:
           - name: macOS Apple Silicon
-            os: macos-15
+            os: macos-latest
             mac_qt: homebrew
             mac_deps: homebrew
           - name: macOS Intel
