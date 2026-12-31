@@ -21,9 +21,11 @@ jobs:
           - name: macOS Apple Silicon
             os: macos-15
             mac_qt: homebrew
+            mac_deps: homebrew
           - name: macOS Intel
             os: macos-15-intel
             mac_qt: aqt
+            mac_deps: conda
           - name: Ubuntu 22.04
             os: ubuntu-22.04
           - name: Windows (MSYS2 UCRT64)
@@ -38,7 +40,7 @@ jobs:
       # Windows uses the MSYS2 CMake package (4.x), whose Boost ships a
       # BoostConfig.cmake that the CONFIG branch consumes.
       - name: Install CMake (Unix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.mac_deps != 'conda'
         run: |
           python -m pip install "cmake==3.27.9"
           cmake --version
@@ -66,9 +68,26 @@ jobs:
           python -m pip install "aqtinstall==3.3.0"
           aqt install-qt mac desktop 5.15.2 clang_64 --archives qtbase qtsvg qttools
 
-      - name: Install dependencies (macOS)
-        if: runner.os == 'macOS'
+      - name: Install dependencies (macOS Apple Silicon)
+        if: runner.os == 'macOS' && matrix.mac_deps == 'homebrew'
         run: brew install eigen boost mupdf exiv2 openjpeg libtiff jpeg-turbo libpng zlib
+
+      # Homebrew no longer provides Intel macOS bottles for these formulae,
+      # which makes brew compile all of Boost, MuPDF and their dependencies
+      # from source. Use prebuilt conda-forge packages on the Intel runner.
+      - name: Install dependencies (macOS Intel)
+        if: runner.os == 'macOS' && matrix.mac_deps == 'conda'
+        run: |
+          DEPS_PREFIX="$RUNNER_TEMP/macos-deps"
+          mkdir -p "$RUNNER_TEMP/micromamba/bin"
+          curl -Ls https://micro.mamba.pm/api/micromamba/osx-64/latest \
+            | tar -xj -C "$RUNNER_TEMP/micromamba" bin/micromamba
+          "$RUNNER_TEMP/micromamba/bin/micromamba" create -y -p "$DEPS_PREFIX" \
+            --channel conda-forge --override-channels \
+            cmake libboost-devel mupdf exiv2 openjpeg libtiff libjpeg-turbo \
+            libpng zlib eigen pkg-config
+          "$DEPS_PREFIX/bin/cmake" --version
+          echo "DEPS_PREFIX=$DEPS_PREFIX" >> "$GITHUB_ENV"
 
       - name: Install dependencies (Windows)
         if: runner.os == 'Windows'
@@ -102,20 +121,25 @@ jobs:
       - name: Configure (macOS)
         if: runner.os == 'macOS'
         run: |
-          BREW_PREFIX="$(brew --prefix)"
+          if [ "${{ matrix.mac_deps }}" = "conda" ]; then
+            PREFIX="$DEPS_PREFIX"
+            export PATH="$PREFIX/bin:$PATH"
+          else
+            PREFIX="$(brew --prefix)"
+          fi
           if [ "${{ matrix.mac_qt }}" = "homebrew" ]; then
             QT_PREFIX="$(brew --prefix qt@5)"
           else
             QT_PREFIX="$HOME/Qt/5.15.2/clang_64"
           fi
-          export PKG_CONFIG_PATH="$BREW_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH "$QT_PREFIX;$BREW_PREFIX" \
-            -DEXIV2_DIR="$BREW_PREFIX" \
-            -DOPENJPEG_DIR="$BREW_PREFIX" \
-            -DBOOST_ROOT="$BREW_PREFIX" \
-            -DBOOST_INCLUDEDIR="$BREW_PREFIX/include" \
-            -DBOOST_LIBRARYDIR="$BREW_PREFIX/lib"
+            -DCMAKE_PREFIX_PATH "$QT_PREFIX;$PREFIX" \
+            -DEXIV2_DIR="$PREFIX" \
+            -DOPENJPEG_DIR="$PREFIX" \
+            -DBOOST_ROOT="$PREFIX" \
+            -DBOOST_INCLUDEDIR="$PREFIX/include" \
+            -DBOOST_LIBRARYDIR="$PREFIX/lib"
 
       - name: Configure (Windows)
         if: runner.os == 'Windows'
@@ -131,7 +155,11 @@ jobs:
       # without triggering the macOS app-bundle packaging/signing steps.
       - name: Build tests (Unix)
         if: runner.os != 'Windows'
-        run: cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
+        run: |
+          if [ "${{ matrix.mac_deps }}" = "conda" ]; then
+            export PATH="$DEPS_PREFIX/bin:$PATH"
+          fi
+          cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
 
       - name: Build tests (Windows)
         if: runner.os == 'Windows'
@@ -141,6 +169,9 @@ jobs:
       - name: Run tests (Unix)
         if: runner.os != 'Windows'
         run: |
+          if [ "${{ matrix.mac_deps }}" = "conda" ]; then
+            export PATH="$DEPS_PREFIX/bin:$PATH"
+          fi
           if [ "${{ matrix.mac_qt }}" = "homebrew" ]; then
             QT_PREFIX="$(brew --prefix qt@5)"
             export QT_PLUGIN_PATH="$QT_PREFIX/plugins"
