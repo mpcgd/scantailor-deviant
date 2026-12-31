@@ -358,6 +358,11 @@ IF(WIN32)
         # Install Qt's plugins.
         CMAKE_PATH(SET Qt5_DIR NORMALIZE "${Qt5Core_DIR}/../../..")
         CMAKE_PATH(APPEND Qt5_DIR "plugins" OUTPUT_VARIABLE PLUGINS_DIR)
+        # MSYS2 installs Qt's plugins under share/qt5/plugins instead of
+        # placing them directly in the prefix's plugins directory.
+        IF(NOT EXISTS "${PLUGINS_DIR}/platforms")
+                CMAKE_PATH(SET PLUGINS_DIR NORMALIZE "${Qt5_DIR}/share/qt5/plugins")
+        ENDIF()
 
         # Install system plugin
         install(FILES "${PLUGINS_DIR}/platforms/qwindows.dll"  DESTINATION platforms CONFIGURATIONS Release MinSizeRel RelWithDebInfo)
