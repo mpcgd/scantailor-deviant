@@ -23,7 +23,6 @@
 #include <QPainter>
 #include <QTransform>
 #include <QColor>
-#include <QString>
 #ifndef Q_MOC_RUN
 #include <boost/test/unit_test.hpp>
 #endif
@@ -48,7 +47,9 @@ BOOST_AUTO_TEST_CASE(test_positive_detection)
     image.fill(0xffffffff);
     {
         QPainter painter(&image);
-        painter.setPen(QColor(0, 0, 0));
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0, 0, 0));
         QTransform xform1;
         xform1.translate(-0.5 * image.width(), -0.5 * image.height());
         QTransform xform2;
@@ -57,21 +58,23 @@ BOOST_AUTO_TEST_CASE(test_positive_detection)
         xform3.translate(0.5 * image.width(), 0.5 * image.height());
         painter.setWorldTransform(xform1 * xform2 * xform3);
 
-        QString text;
+        // Draw deterministic glyph-like bars instead of using drawText():
+        // the offscreen platform may have no usable fonts (e.g. on Windows),
+        // which would leave the image blank.
         for (int line = 0; line < 40; ++line) {
-            for (int i = 0; i < 100; ++i) {
-                text += '1';
+            for (int col = 0; col < 50; ++col) {
+                QRectF const glyph(250 + col * 10, 100 + line * 15, 4, 8);
+                painter.drawRect(glyph);
             }
-            text += '\n';
         }
-        QTextOption opt;
-        opt.setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
-        painter.drawText(image.rect(), text, opt);
     }
 
     SkewFinder skew_finder;
     Skew const skew(skew_finder.findSkew(BinaryImage(image)));
-    BOOST_REQUIRE(fabs(skew.angle() - 4.5) < 0.15);
+    BOOST_REQUIRE_MESSAGE(
+        fabs(skew.angle() - 4.5) < 0.15,
+        "detected skew " << skew.angle() << " degrees (confidence "
+            << skew.confidence() << ")");
     BOOST_CHECK(skew.confidence() >= Skew::GOOD_CONFIDENCE);
 }
 

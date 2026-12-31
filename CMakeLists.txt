@@ -71,6 +71,20 @@ INCLUDE(TestCXXAcceptsFlag)
 IF(UNIX AND NOT APPLE)
 INCLUDE(cmake/FindCanberra.cmake)
 ENDIF(UNIX AND NOT APPLE)
+
+# Find versioned runtime DLLs (e.g. MSYS2's libpng16-16.dll) when the
+# unversioned names searched by FIND_FILE are not present.
+MACRO(FIND_WINDOWS_RUNTIME_DLL _var _pattern)
+        FOREACH(_prefix IN LISTS CMAKE_PREFIX_PATH)
+                FILE(GLOB _dlls LIST_DIRECTORIES false
+                        "${_prefix}/bin/${_pattern}"
+                        "${_prefix}/lib/${_pattern}")
+                IF(_dlls)
+                        LIST(GET _dlls 0 ${_var})
+                        BREAK()
+                ENDIF()
+        ENDFOREACH()
+ENDMACRO()
 INCLUDE(cmake/FindEXIV2.cmake)
 INCLUDE(cmake/FindMuPDF.cmake)
 INCLUDE(cmake/SetDefaultBuildType.cmake)
@@ -229,50 +243,56 @@ ENDIF(CANBERRA_FOUND)
 
 # Add MuPDF dependencies in the correct order (dependent libraries first)
 IF(MuPDF_FOUND)
-    # MuPDF static library needs its dependencies explicitly linked
-    # Order: mupdf, freetype, jbig2dec, jpeg, openjpeg, zlib, math, harfbuzz, mujs, gumbo
-    FIND_LIBRARY(FREETYPE_LIBRARY NAMES freetype)
-    FIND_LIBRARY(JBIG2DEC_LIBRARY NAMES jbig2dec)
-    FIND_LIBRARY(MATH_LIBRARY NAMES m)
-    FIND_LIBRARY(HARFBUZZ_LIBRARY NAMES harfbuzz)
-    FIND_LIBRARY(MUJS_LIBRARY NAMES mujs)
-    FIND_LIBRARY(GUMBO_LIBRARY NAMES gumbo)
+    # A shared MuPDF library carries its own dependencies. Only a static
+    # MuPDF archive needs its transitive dependencies linked explicitly.
+    IF(MuPDF_USING_STATIC_LIBRARY)
+        # MuPDF static library needs its dependencies explicitly linked
+        # Order: mupdf, freetype, jbig2dec, jpeg, openjpeg, zlib, math, harfbuzz, mujs, gumbo
+        FIND_LIBRARY(FREETYPE_LIBRARY NAMES freetype)
+        FIND_LIBRARY(JBIG2DEC_LIBRARY NAMES jbig2dec)
+        FIND_LIBRARY(MATH_LIBRARY NAMES m)
+        FIND_LIBRARY(HARFBUZZ_LIBRARY NAMES harfbuzz)
+        FIND_LIBRARY(MUJS_LIBRARY NAMES mujs)
+        FIND_LIBRARY(GUMBO_LIBRARY NAMES gumbo)
 
-    # For Ubuntu static builds, we need explicit dependencies
-    IF(UNIX AND NOT APPLE)
-        # Ensure math library is linked first
-        IF(MATH_LIBRARY)
-            LIST(APPEND EXTRA_LIBS ${MATH_LIBRARY})
-        ENDIF()
-        # Ensure zlib is linked (required by libtiff via MuPDF)
-        LIST(APPEND EXTRA_LIBS ${ZLIB_LIBRARY})
-        # Add HarfBuzz for text rendering
-        IF(HARFBUZZ_LIBRARY)
-            LIST(APPEND EXTRA_LIBS ${HARFBUZZ_LIBRARY})
-        ENDIF()
-        # Add MuJS for JavaScript support in MuPDF
-        IF(MUJS_LIBRARY)
-            LIST(APPEND EXTRA_LIBS ${MUJS_LIBRARY})
-        ENDIF()
-        # Add Gumbo for HTML parsing in MuPDF
-        IF(GUMBO_LIBRARY)
-            LIST(APPEND EXTRA_LIBS ${GUMBO_LIBRARY})
+        # For Ubuntu static builds, we need explicit dependencies
+        IF(UNIX AND NOT APPLE)
+            # Ensure math library is linked first
+            IF(MATH_LIBRARY)
+                LIST(APPEND EXTRA_LIBS ${MATH_LIBRARY})
+            ENDIF()
+            # Ensure zlib is linked (required by libtiff via MuPDF)
+            LIST(APPEND EXTRA_LIBS ${ZLIB_LIBRARY})
+            # Add HarfBuzz for text rendering
+            IF(HARFBUZZ_LIBRARY)
+                LIST(APPEND EXTRA_LIBS ${HARFBUZZ_LIBRARY})
+            ENDIF()
+            # Add MuJS for JavaScript support in MuPDF
+            IF(MUJS_LIBRARY)
+                LIST(APPEND EXTRA_LIBS ${MUJS_LIBRARY})
+            ENDIF()
+            # Add Gumbo for HTML parsing in MuPDF
+            IF(GUMBO_LIBRARY)
+                LIST(APPEND EXTRA_LIBS ${GUMBO_LIBRARY})
+            ENDIF()
         ENDIF()
     ENDIF()
 
     LIST(APPEND EXTRA_LIBS ${MuPDF_LIBRARIES})
 
-    IF(FREETYPE_LIBRARY)
-        LIST(APPEND EXTRA_LIBS ${FREETYPE_LIBRARY})
-    ENDIF()
-    IF(JBIG2DEC_LIBRARY)
-        LIST(APPEND EXTRA_LIBS ${JBIG2DEC_LIBRARY})
-    ENDIF()
-    # jpeg, openjpeg, zlib, math are handled above or in pkg-config
+    IF(MuPDF_USING_STATIC_LIBRARY)
+        IF(FREETYPE_LIBRARY)
+            LIST(APPEND EXTRA_LIBS ${FREETYPE_LIBRARY})
+        ENDIF()
+        IF(JBIG2DEC_LIBRARY)
+            LIST(APPEND EXTRA_LIBS ${JBIG2DEC_LIBRARY})
+        ENDIF()
+        # jpeg, openjpeg, zlib, math are handled above or in pkg-config
 
-    # For Ubuntu static builds, ensure JPEG dependency is met
-    IF(UNIX AND NOT APPLE)
-        LIST(APPEND EXTRA_LIBS ${JPEG_LIBRARY})
+        # For Ubuntu static builds, ensure JPEG dependency is met
+        IF(UNIX AND NOT APPLE)
+            LIST(APPEND EXTRA_LIBS ${JPEG_LIBRARY})
+        ENDIF()
     ENDIF()
 ENDIF()
 
@@ -338,6 +358,11 @@ IF(WIN32)
         # Install Qt's plugins.
         CMAKE_PATH(SET Qt5_DIR NORMALIZE "${Qt5Core_DIR}/../../..")
         CMAKE_PATH(APPEND Qt5_DIR "plugins" OUTPUT_VARIABLE PLUGINS_DIR)
+        # MSYS2 installs Qt's plugins under share/qt5/plugins instead of
+        # placing them directly in the prefix's plugins directory.
+        IF(NOT EXISTS "${PLUGINS_DIR}/platforms")
+                CMAKE_PATH(SET PLUGINS_DIR NORMALIZE "${Qt5_DIR}/share/qt5/plugins")
+        ENDIF()
 
         # Install system plugin
         install(FILES "${PLUGINS_DIR}/platforms/qwindows.dll"  DESTINATION platforms CONFIGURATIONS Release MinSizeRel RelWithDebInfo)
@@ -392,6 +417,9 @@ IF(WIN32)
                 PATH_SUFFIXES bin lib
                 NO_DEFAULT_PATH)
         IF(NOT LIBPNG_DLL)
+                FIND_WINDOWS_RUNTIME_DLL(LIBPNG_DLL "libpng*.dll")
+        ENDIF()
+        IF(NOT LIBPNG_DLL)
                 MESSAGE(SEND_ERROR "Could not find LIBPNG dll. You may specify it manually.")
         ENDIF()
         install(FILES "${LIBPNG_DLL}"  DESTINATION .)
@@ -403,16 +431,22 @@ IF(WIN32)
                 PATH_SUFFIXES bin lib
                 NO_DEFAULT_PATH)
         IF(NOT LIBJPEG_DLL)
+                FIND_WINDOWS_RUNTIME_DLL(LIBJPEG_DLL "libjpeg*.dll")
+        ENDIF()
+        IF(NOT LIBJPEG_DLL)
                 MESSAGE(SEND_ERROR "Could not find LIBJPEG dll. You may specify it manually.")
         ENDIF()
         install(FILES "${LIBJPEG_DLL}"  DESTINATION .)
 
-        # Install libtigg
+        # Install libtiff
         FIND_FILE(LIBTIFF_DLL
                 NAMES libtiff.dll tiff.dll
                 PATHS ${CMAKE_PREFIX_PATH}
                 PATH_SUFFIXES bin lib
                 NO_DEFAULT_PATH)
+        IF(NOT LIBTIFF_DLL)
+                FIND_WINDOWS_RUNTIME_DLL(LIBTIFF_DLL "libtiff-*.dll")
+        ENDIF()
         IF(NOT LIBTIFF_DLL)
                 MESSAGE(SEND_ERROR "Could not find LIBTIFF dll. You may specify it manually.")
         ENDIF()
@@ -437,6 +471,9 @@ IF(WIN32)
                         PATH_SUFFIXES bin lib
                         NO_DEFAULT_PATH)
                 IF(NOT OPENJPEG_DLL)
+                        FIND_WINDOWS_RUNTIME_DLL(OPENJPEG_DLL "libopenjp2*.dll")
+                ENDIF()
+                IF(NOT OPENJPEG_DLL)
                         MESSAGE(SEND_ERROR "Could not find OPENJPEG dll. You may specify it manually.")
                 ENDIF()
                 install(FILES "${OPENJPEG_DLL}"  DESTINATION .)
@@ -449,6 +486,9 @@ IF(WIN32)
                         PATHS ${CMAKE_PREFIX_PATH}
                         PATH_SUFFIXES bin lib
                         NO_DEFAULT_PATH)
+                IF(NOT EXIV2_DLL)
+                        FIND_WINDOWS_RUNTIME_DLL(EXIV2_DLL "libexiv2*.dll")
+                ENDIF()
                 IF(NOT EXIV2_DLL)
                         MESSAGE(SEND_ERROR "Could not find EXIV2 dll. You may specify it manually.")
                 ENDIF()
@@ -487,7 +527,26 @@ ELSEIF(APPLE)
 
         # Install remaining runtime dependencies, rewrite absolute load paths,
         # and sign the complete bundle after every install step has run.
-        install(SCRIPT "${CMAKE_SOURCE_DIR}/cmake/fix_macos_bundle.cmake")
+        # Pass the library directories that hold the non-system dependencies
+        # (conda-forge, Homebrew) so the script can resolve @rpath references
+        # before rewriting them into the bundle.
+        set(_macos_dep_search_dirs "")
+        if(Qt5Core_DIR)
+                CMAKE_PATH(GET Qt5Core_DIR PARENT_PATH _qt_cmake_dir)
+                CMAKE_PATH(GET _qt_cmake_dir PARENT_PATH _qt_lib_dir)
+                LIST(APPEND _macos_dep_search_dirs "${_qt_lib_dir}")
+        endif()
+        FOREACH(_dep_prefix IN LISTS CMAKE_PREFIX_PATH)
+                IF(IS_DIRECTORY "${_dep_prefix}/lib")
+                        LIST(APPEND _macos_dep_search_dirs "${_dep_prefix}/lib")
+                ENDIF()
+        ENDFOREACH()
+        LIST(REMOVE_DUPLICATES _macos_dep_search_dirs)
+        set(_macos_fix_script "${CMAKE_BINARY_DIR}/fix_macos_bundle_install.cmake")
+        file(WRITE "${_macos_fix_script}"
+                "set(SCANTAILOR_MACOS_DEP_SEARCH_DIRS \"${_macos_dep_search_dirs}\")\n"
+                "include(\"${CMAKE_SOURCE_DIR}/cmake/fix_macos_bundle.cmake\")\n")
+        install(SCRIPT "${_macos_fix_script}")
 ELSE()
         INSTALL(DIRECTORY "${CMAKE_SOURCE_DIR}/src/stylesheets" DESTINATION "share/scantailor-deviant")
 

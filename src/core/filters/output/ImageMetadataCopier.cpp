@@ -9,14 +9,23 @@ typedef Exiv2::Image::UniquePtr ExivUniquePtr;
 typedef Exiv2::Image::AutoPtr ExivUniquePtr;
 #endif
 
+// Exiv2 0.28 removed the std::wstring overload of ImageFactory::open().
+#if defined(_WIN32) && !EXIV2_TEST_VERSION(0,28,0)
+static std::wstring exiv2Path(const QString& path)
+{
+    return path.toStdWString();
+}
+#else
+static std::string exiv2Path(const QString& path)
+{
+    return path.toStdString();
+}
+#endif
+
 bool
 ImageMetadataCopier::iccProfileDefined(const QString& filename)
 {
-#ifdef _WIN32
-    const ExivUniquePtr src_image = Exiv2::ImageFactory::open(filename.toStdWString());
-#else
-    const ExivUniquePtr src_image = Exiv2::ImageFactory::open(filename.toStdString());
-#endif
+    const ExivUniquePtr src_image = Exiv2::ImageFactory::open(exiv2Path(filename));
     if (src_image.get()) {
         src_image->readMetadata();
         return src_image->iccProfileDefined();
@@ -30,22 +39,14 @@ ImageMetadataCopier::copyMetadata(const QString& src_img,
 {
     try
     {
-#ifdef _WIN32
-		const ExivUniquePtr src_image = Exiv2::ImageFactory::open(src_img.toStdWString());
-#else
-		const ExivUniquePtr src_image = Exiv2::ImageFactory::open(src_img.toStdString());
-#endif
+        const ExivUniquePtr src_image = Exiv2::ImageFactory::open(exiv2Path(src_img));
 
         if (src_image.get()) {
             src_image->readMetadata();
 
             if (src_image->iccProfileDefined()) {
                 src_image->iccProfile();
-#ifdef _WIN32
-				const ExivUniquePtr dst_image = Exiv2::ImageFactory::open(dst_img.toStdWString());
-#else
-				const ExivUniquePtr dst_image = Exiv2::ImageFactory::open(dst_img.toStdString());
-#endif
+                const ExivUniquePtr dst_image = Exiv2::ImageFactory::open(exiv2Path(dst_img));
                 dst_image->readMetadata();
 #if EXIV2_TEST_VERSION(0,28,0)
                 Exiv2::DataBuf profile = src_image->iccProfile();

@@ -1,0 +1,344 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS 26 arm64 ships Xcode 26.6 / SDK 26.5. The xcode-27 label
+          # currently fails to acquire hosted runners for public repositories
+          # (actions/runner-images#15616), so use the latest reliably
+          # available arm64 image while keeping the macOS 15.0 deployment
+          # target.
+          - name: macOS Apple Silicon
+            os: macos-26
+            mac_arch: arm64
+            mac_deploy: "15.0"
+            mac_conda_override_osx: ""
+            package_name: scantailor-deviant-macos-arm64
+          - name: macOS Intel
+            os: macos-26-intel
+            mac_arch: x86_64
+            mac_deploy: "10.13"
+            mac_conda_override_osx: "10.13"
+            package_name: scantailor-deviant-macos-x86_64
+          - name: Ubuntu 22.04
+            os: ubuntu-22.04
+            package_name: scantailor-deviant-linux-x86_64
+          - name: Windows (MSYS2 UCRT64)
+            os: windows-latest
+            package_name: scantailor-deviant-windows-x86_64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # On Linux pin CMake below 3.30: with CMake >= 3.30 the project's
+      # IF(POLICY CMP0167) branch forces Boost CONFIG mode. 3.27 uses the
+      # module-mode FindBoost, which works with the distro Boost.
+      # macOS uses the conda-forge CMake (4.x), and Windows uses the MSYS2
+      # CMake package (4.x); both Boost packages ship a BoostConfig.cmake
+      # that the CONFIG branch consumes.
+      - name: Install CMake (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install "cmake==3.27.9"
+          cmake --version
+
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qtbase5-dev libqt5svg5-dev qttools5-dev \
+            libtiff5-dev libjpeg-dev libpng-dev zlib1g-dev \
+            libboost-test-dev libcanberra-dev libopenjp2-7-dev libexiv2-dev \
+            libeigen3-dev libmupdf-dev libharfbuzz-dev libjbig2dec-dev \
+            libmujs-dev libgumbo-dev pkg-config
+
+      # Homebrew no longer provides Intel macOS bottles for these formulae,
+      # and its current arm64 bottles are built for the runner OS rather than
+      # macOS 15. Use prebuilt conda-forge packages on both macOS jobs.
+      # On Intel, advertise macOS 10.13 as the target OS to the solver so it
+      # selects package builds compatible with that deployment target.
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          DEPS_PREFIX="$RUNNER_TEMP/macos-deps"
+          if [ "$(uname -m)" = "arm64" ]; then
+            MM_ARCH=osx-arm64
+          else
+            MM_ARCH=osx-64
+          fi
+          if [ -n "${{ matrix.mac_conda_override_osx }}" ]; then
+            export CONDA_OVERRIDE_OSX="${{ matrix.mac_conda_override_osx }}"
+          fi
+          mkdir -p "$RUNNER_TEMP/micromamba/bin"
+          curl -Ls "https://micro.mamba.pm/api/micromamba/${MM_ARCH}/latest" \
+            | tar -xj -C "$RUNNER_TEMP/micromamba" bin/micromamba
+          "$RUNNER_TEMP/micromamba/bin/micromamba" create -y -p "$DEPS_PREFIX" \
+            --channel conda-forge --override-channels \
+            cmake libboost-devel mupdf exiv2 openjpeg libtiff libjpeg-turbo \
+            libpng zlib eigen qt-main pkg-config
+          "$DEPS_PREFIX/bin/cmake" --version
+          echo "DEPS_PREFIX=$DEPS_PREFIX" >> "$GITHUB_ENV"
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libgomp
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-svg
+            mingw-w64-ucrt-x86_64-qt5-imageformats
+            mingw-w64-ucrt-x86_64-qt5-tools
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-eigen3
+            mingw-w64-ucrt-x86_64-libmupdf
+            mingw-w64-ucrt-x86_64-exiv2
+            mingw-w64-ucrt-x86_64-openjpeg2
+            mingw-w64-ucrt-x86_64-libtiff
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Configure (Ubuntu)
+        if: runner.os == 'Linux'
+        run: cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          PREFIX="$DEPS_PREFIX"
+          export PATH="$PREFIX/bin:$PATH"
+          echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+          echo "Compile SDK: $(xcrun --show-sdk-version) ($(xcrun --show-sdk-path))"
+          echo "Deployment target: ${{ matrix.mac_deploy }}"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          cmake -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="${{ matrix.mac_deploy }}" \
+            -DCMAKE_PREFIX_PATH="$PREFIX" \
+            -DEXIV2_DIR="$PREFIX" \
+            -DOPENJPEG_DIR="$PREFIX" \
+            -DBOOST_ROOT="$PREFIX" \
+            -DBOOST_INCLUDEDIR="$PREFIX/include" \
+            -DBOOST_LIBRARYDIR="$PREFIX/lib"
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          PREFIX="$(cygpath -m "$MINGW_PREFIX")"
+          cmake -G Ninja -S . -B build -DENABLE_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PREFIX" \
+            -DEXIV2_DIR="$PREFIX"
+
+      # Build the test executables and their library dependencies.
+      - name: Build tests (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            export PATH="$DEPS_PREFIX/bin:$PATH"
+          fi
+          cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
+
+      - name: Build tests (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: cmake --build build --target imageproc_tests generic_tests adiff_tests spfit_tests --parallel 2
+
+      - name: Build application (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            export PATH="$DEPS_PREFIX/bin:$PATH"
+          fi
+          cmake --build build \
+            --target scantailor-deviant scantailor-deviant-cli compile_translations \
+            --parallel 2
+
+      - name: Build application (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          cmake --build build \
+            --target scantailor-deviant scantailor-deviant-cli compile_translations \
+            --parallel 2
+
+      - name: Install application bundle (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          INSTALL_DIR="$RUNNER_TEMP/install"
+          APP="$INSTALL_DIR/scantailor-deviant.app"
+          cmake --install build --prefix "$INSTALL_DIR"
+          python3 - "$APP" "${{ matrix.mac_deploy }}" <<'PY'
+          import os, re, subprocess, sys
+          app, target = sys.argv[1], sys.argv[2]
+          target_v = tuple(int(x) for x in target.split("."))
+          highest = (0, 0)
+          bad = []
+          for root, _, files in os.walk(app):
+              for name in files:
+                  path = os.path.join(root, name)
+                  out = subprocess.run(
+                      ["otool", "-l", path], capture_output=True, text=True
+                  ).stdout
+                  match = re.search(
+                      r"cmd LC_BUILD_VERSION\b.*?\bminos (\S+)", out, re.S
+                  )
+                  if match is None:
+                      match = re.search(
+                          r"cmd LC_VERSION_MIN_MACOSX\b.*?\bversion (\S+)",
+                          out,
+                          re.S,
+                      )
+                  if match is None:
+                      continue
+                  value = tuple(int(x) for x in match.group(1).split("."))
+                  highest = max(highest, value)
+                  if value > target_v:
+                      bad.append((match.group(1), os.path.relpath(path, app)))
+          print(
+              f"Bundle deployment target: {target}; "
+              f"highest bundled minimum: {'.'.join(map(str, highest))}"
+          )
+          if bad:
+              for value, path in bad[:20]:
+                  print(f"  requires macOS {value}: {path}")
+              sys.exit(1)
+          PY
+
+      - name: Package application (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          INSTALL_ROOT="$RUNNER_TEMP/install"
+          rm -rf "$INSTALL_ROOT"
+          cmake --install build --prefix "$INSTALL_ROOT/scantailor-deviant"
+          (
+            cd "$INSTALL_ROOT"
+            cmake -E tar cf "$RUNNER_TEMP/${{ matrix.package_name }}.zip" \
+              --format=zip -- scantailor-deviant
+          )
+
+      - name: Package application (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          INSTALL_ROOT="$(cygpath -u "$RUNNER_TEMP")/install"
+          INSTALL_DIR="$INSTALL_ROOT/scantailor-deviant"
+          rm -rf "$INSTALL_ROOT"
+          mkdir -p "$INSTALL_DIR"
+          cmake --install build --prefix "$(cygpath -m "$INSTALL_DIR")"
+          # Bundle every non-system DLL imported by the executables and Qt
+          # plugins; MSYS2 dependencies live under $MINGW_PREFIX.
+          find "$INSTALL_DIR" -type f \( -iname '*.exe' -o -iname '*.dll' \) \
+            -print0 |
+          while IFS= read -r -d '' target; do
+            ldd "$target" 2>/dev/null
+          done |
+          awk '{ for (i = 1; i <= NF; i++) if ($i == "=>") { print $(i + 1); break } }' |
+          sort -u |
+          while IFS= read -r dep; do
+            case "$dep" in
+              "$MINGW_PREFIX"/*)
+                if [ -f "$dep" ]; then
+                  cp -f "$dep" "$INSTALL_DIR/$(basename "$dep")"
+                fi
+                ;;
+            esac
+          done
+          (
+            cd "$INSTALL_ROOT"
+            cmake -E tar cf "$(cygpath -m "$RUNNER_TEMP/${{ matrix.package_name }}.zip")" \
+              --format=zip -- scantailor-deviant
+          )
+
+      - name: Archive application bundle (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$RUNNER_TEMP/install/scantailor-deviant.app" \
+            "$RUNNER_TEMP/${{ matrix.package_name }}.zip"
+
+      - name: Upload application package
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.package_name }}
+          path: ${{ runner.temp }}/${{ matrix.package_name }}.zip
+          if-no-files-found: error
+
+      - name: Run tests (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            export PATH="$DEPS_PREFIX/bin:$PATH"
+            export QT_PLUGIN_PATH="$DEPS_PREFIX/plugins"
+          fi
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+      - name: Run tests (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          export QT_PLUGIN_PATH="/ucrt64/share/qt5/plugins"
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+  release:
+    name: Publish release
+    needs: build-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          assets=(
+            scantailor-deviant-macos-arm64.zip
+            scantailor-deviant-macos-x86_64.zip
+            scantailor-deviant-linux-x86_64.zip
+            scantailor-deviant-windows-x86_64.zip
+          )
+          for asset in "${assets[@]}"; do
+            if [ ! -f "release-assets/$asset" ]; then
+              echo "::error::Missing release asset: $asset"
+              exit 1
+            fi
+          done
+          ls -lh release-assets/*.zip
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes
+          fi
+          gh release upload "$TAG_NAME" release-assets/*.zip --clobber
