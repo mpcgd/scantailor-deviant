@@ -192,6 +192,35 @@ foreach(_plugin IN LISTS _plugin_candidates)
     endif()
 endforeach()
 
+# @rpath references are resolved by dyld using the LC_RPATH entries of the
+# referencing image. Conda-forge's relocatable build rewrites rpaths to point
+# relative to the package prefix (or @loader_path/module locations). Add the
+# known dependency library directories as temporary absolute rpaths so CMake's
+# dependency resolver can find those libraries; step 3 removes all absolute
+# rpaths again after rewriting the load commands.
+if(DEFINED SCANTAILOR_MACOS_DEP_SEARCH_DIRS)
+    foreach(_search_dir IN LISTS SCANTAILOR_MACOS_DEP_SEARCH_DIRS)
+        if(NOT IS_DIRECTORY "${_search_dir}")
+            continue()
+        endif()
+        foreach(_target IN LISTS _runtime_executables _plugin_modules)
+            execute_process(COMMAND /bin/chmod u+w "${_target}" ERROR_QUIET)
+            macho_rpaths("${_target}" _existing_rpaths)
+            if(_search_dir IN_LIST _existing_rpaths)
+                continue()
+            endif()
+            execute_process(
+                COMMAND /usr/bin/install_name_tool -add_rpath "${_search_dir}" "${_target}"
+                RESULT_VARIABLE _res
+                ERROR_QUIET)
+            if(NOT _res EQUAL 0)
+                message(FATAL_ERROR
+                    "fix_macos_bundle: install_name_tool -add_rpath failed in ${_target}: ${_search_dir}")
+            endif()
+        endforeach()
+    endforeach()
+endif()
+
 file(GET_RUNTIME_DEPENDENCIES
     RESOLVED_DEPENDENCIES_VAR _runtime_deps
     EXECUTABLES ${_runtime_executables}

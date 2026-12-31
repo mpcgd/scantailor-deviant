@@ -37,6 +37,7 @@ if(NOT EXISTS "${SRC_LIB}")
 endif()
 
 get_filename_component(SRC_LIB "${SRC_LIB}" REALPATH)
+get_filename_component(SRC_LIB_DIR "${SRC_LIB}" DIRECTORY)
 get_filename_component(BIN "${BIN}" REALPATH)
 get_filename_component(DEST_LIB "${DEST_LIB}" REALPATH)
 get_filename_component(DEST_DIR "${DEST_LIB}" DIRECTORY)
@@ -184,6 +185,13 @@ function(resolve_dep _ref _owner _out_var)
         set(${_out_var} "${_cand}" PARENT_SCOPE)
         return()
     endif()
+    # Conda-forge and other relocatable libraries reference siblings via
+    # @rpath/@loader_path; they live next to the original MuPDF library.
+    set(_cand "${SRC_LIB_DIR}/${_base}")
+    if(EXISTS "${_cand}")
+        set(${_out_var} "${_cand}" PARENT_SCOPE)
+        return()
+    endif()
     # Brew Cellar: pick the most recently installed version still shipping it.
     file(GLOB _matches "/opt/homebrew/Cellar/*/*/lib/${_base}" "/usr/local/Cellar/*/*/lib/${_base}")
     if(_matches)
@@ -194,15 +202,15 @@ function(resolve_dep _ref _owner _out_var)
     endif()
     message(FATAL_ERROR
         "bundle_mupdf: dependency '${_ref}' of ${_owner} no longer exists and "
-        "no replacement was found. A Homebrew upgrade probably removed this "
-        "versioned library; rebuild the project so it relinks against the "
-        "current version, or restore the old package (e.g. "
-        "`brew reinstall gumbo-parser`).")
+        "no replacement was found in the bundle, next to ${SRC_LIB}, or in "
+        "Homebrew's Cellar. Rebuild the project so it relinks against the "
+        "current library versions, or restore the missing package.")
 endfunction()
 
 # Strip quarantine/FinderInfo xattrs (common inside iCloud Drive folders,
 # where they make codesign fail) and ad-hoc re-sign a Mach-O file.
 function(skin_and_sign _target)
+    execute_process(COMMAND /bin/chmod u+w "${_target}" ERROR_QUIET)
     execute_process(COMMAND /usr/bin/xattr -cr "${_target}" RESULT_VARIABLE _xres)
     execute_process(COMMAND /usr/bin/codesign --force --sign - "${_target}" RESULT_VARIABLE _csres)
     if(NOT _csres EQUAL 0)

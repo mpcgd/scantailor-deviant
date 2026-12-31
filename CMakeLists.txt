@@ -522,7 +522,26 @@ ELSEIF(APPLE)
 
         # Install remaining runtime dependencies, rewrite absolute load paths,
         # and sign the complete bundle after every install step has run.
-        install(SCRIPT "${CMAKE_SOURCE_DIR}/cmake/fix_macos_bundle.cmake")
+        # Pass the library directories that hold the non-system dependencies
+        # (conda-forge, Homebrew) so the script can resolve @rpath references
+        # before rewriting them into the bundle.
+        set(_macos_dep_search_dirs "")
+        if(Qt5Core_DIR)
+                CMAKE_PATH(GET Qt5Core_DIR PARENT_PATH _qt_cmake_dir)
+                CMAKE_PATH(GET _qt_cmake_dir PARENT_PATH _qt_lib_dir)
+                LIST(APPEND _macos_dep_search_dirs "${_qt_lib_dir}")
+        endif()
+        FOREACH(_dep_prefix IN LISTS CMAKE_PREFIX_PATH)
+                IF(IS_DIRECTORY "${_dep_prefix}/lib")
+                        LIST(APPEND _macos_dep_search_dirs "${_dep_prefix}/lib")
+                ENDIF()
+        ENDFOREACH()
+        LIST(REMOVE_DUPLICATES _macos_dep_search_dirs)
+        set(_macos_fix_script "${CMAKE_BINARY_DIR}/fix_macos_bundle_install.cmake")
+        file(WRITE "${_macos_fix_script}"
+                "set(SCANTAILOR_MACOS_DEP_SEARCH_DIRS \"${_macos_dep_search_dirs}\")\n"
+                "include(\"${CMAKE_SOURCE_DIR}/cmake/fix_macos_bundle.cmake\")\n")
+        install(SCRIPT "${_macos_fix_script}")
 ELSE()
         INSTALL(DIRECTORY "${CMAKE_SOURCE_DIR}/src/stylesheets" DESTINATION "share/scantailor-deviant")
 
